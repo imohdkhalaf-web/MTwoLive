@@ -7,11 +7,14 @@ const {CLERK_PUBLISHABLE_KEY:key,CLERK_SECRET_KEY:secret,APP_ORIGIN,RENDER_EXTER
 const origin=APP_ORIGIN||RENDER_EXTERNAL_URL||'http://localhost:'+PORT
 const clerk=key&&secret&&createClerkClient({secretKey:secret,publishableKey:key})
 const app=express(), server=createServer(app)
-const io=new Server(server,{maxHttpBufferSize:64000,allowRequest:(req,cb)=>cb(null,!req.headers.origin||req.headers.origin===origin)})
+const io=new Server(server,{maxHttpBufferSize:180000,allowRequest:(req,cb)=>cb(null,!req.headers.origin||req.headers.origin===origin)})
 app.use(express.static('public'))
 app.get('/config',(_,res)=>res.json({key:clerk?key:null}))
 app.get('/health',(_,res)=>res.json({ok:true}))
 const rooms=new Map()
+app.get('/live',(_,res)=>res.set('Cache-Control','no-store').json([...rooms.values()].filter(r=>r.public).map(r=>({
+ code:r.code,title:r.title,category:r.category,thumb:r.thumb,alias:r.host.alias,avatar:r.host.avatar,count:r.viewers.size
+}))))
 io.use(async(s,next)=>{
  try{
  const token=s.handshake.auth.token
@@ -19,6 +22,7 @@ io.use(async(s,next)=>{
  if(!clerk)throw Error()
  const claims=await verifyToken(token,{secretKey:secret,authorizedParties:[origin]})
  const user=await clerk.users.getUser(claims.sub)
+ s.avatar=user.hasImage?user.imageUrl:""
  s.alias=user.username||'Member-'+user.id.slice(-4)
  }
  next()
@@ -27,11 +31,14 @@ io.use(async(s,next)=>{
 io.on('connection',s=>{
  let room,last=0
  const count=()=>io.to(room.code).emit('count',room.viewers.size)
- s.on('host',(title,ack)=>{
+ s.on('host',(options,ack)=>{
+ const {title,thumb,category,visibility}=options||{}
  if(typeof ack!=='function')return
  if(!s.alias||room)return ack(null)
  const code=randomBytes(16).toString('hex')
- room={code,title:String(title||'Live studio').slice(0,60),host:s,viewers:new Set()}
+ room={code,public:visibility==='public',category:['Gaming','Chat','Creative'].includes(category)?category:'Chat',
+ thumb:typeof thumb==='string'&&thumb.length<150000&&/^data:image\/jpeg;base64,[a-zA-Z0-9+/=]+$/.test(thumb)?thumb:'',
+ title:String(title||'Live studio').slice(0,60),host:s,viewers:new Set()}
  rooms.set(code,room);s.join(code);ack(code)
  })
  s.on('watch',(code,ack)=>{
