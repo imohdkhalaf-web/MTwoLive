@@ -91,8 +91,8 @@ $('profile').onclick=()=>window.Clerk?.user?Clerk.openUserProfile():$('login').c
 function enter(){
  $('tabs').hidden=$('home').hidden=true;$('room').hidden=false;$('stop').hidden=false;scrollTo(0,0)
 }
-$('create').onclick=$('start').onclick=()=>{enter();note($('screen').hidden?'Screen sharing is unavailable here. Try desktop Chrome or Edge.':'Preview before going live. Hide notifications and private windows.')}
-$('screen').hidden=!navigator.mediaDevices?.getDisplayMedia
+$('create').onclick=$('start').onclick=()=>{enter();note(!navigator.mediaDevices?.getDisplayMedia?'Screen sharing is unavailable here. Try desktop Chrome or Edge.':'Preview before going live. Hide notifications and private windows.')}
+if(!navigator.mediaDevices?.getDisplayMedia)$('screen').textContent='Share screen · unavailable'
 if(code)enter();else{refresh();setInterval(refresh,8000)}
 $('visibility').onchange=()=>$('hint').textContent=$('visibility').value==='public'?'Anyone can find and watch this stream on Home.':'Anyone with the link can watch.'
 $('file').onchange=async()=>{
@@ -111,7 +111,7 @@ function move(x,y,w){
 }
 $('size').oninput=e=>move(box.x,box.y,+e.target.value)
 $('reset').onclick=()=>move(920,440,320)
-$('lock').onclick=()=>{locked=!locked;$('lock').textContent=locked?'Unlock':'Lock';$('size').disabled=$('reset').disabled=locked}
+$('lock').onclick=()=>{locked=!locked;$('lock').textContent=locked?'Unlock':'Lock';$('corner').disabled=$('size').disabled=$('reset').disabled=locked}
 const points=new Map()
 let drag
 function pos(e){const r=mix.getBoundingClientRect();return [(e.clientX-r.left)*1280/r.width,(e.clientY-r.top)*720/r.height]}
@@ -157,7 +157,7 @@ function paint(){
 $('face').onclick=async()=>{
  if(cam){halt(cam.srcObject);cam=null;$('face').textContent='Add facecam';return}
  $('face').disabled=true
- try{cam=await player(await navigator.mediaDevices.getUserMedia({video:{aspectRatio:4/3}}));$('face').textContent='Hide facecam';note('Drag the camera, pinch, pull its red corner or use the slider.')}
+ try{cam=await player(await navigator.mediaDevices.getUserMedia({video:{aspectRatio:4/3}}));$('corner').onchange();$('face').textContent='Hide facecam';note('Drag the camera, pinch, pull its red corner or use the slider.')}
  catch{note('Camera unavailable. Screen sharing continues.')}
  finally{$('face').disabled=false}
 }
@@ -172,18 +172,103 @@ async function preview(display){
  $('stop').textContent='Stop preview';note('Preview only. Enable your microphone before going live if you want audio.')
  }catch{closeAll();mix.hidden=true;$('sources').hidden=false;note('Preview unavailable. Check permissions or try a different browser.')}
 }
-$('screen').onclick=()=>preview(true)
+$('screen').onclick=()=>navigator.mediaDevices?.getDisplayMedia?preview(true):note('Screen capture is unavailable in this browser. Try desktop Chrome or Edge.')
 $('preview').onclick=()=>preview(false)
+let context,shifter,meterFrame,outputTrack
+const pitchModule=`
+class Pitch extends AudioWorkletProcessor{
+ constructor(){
+  super()
+  this.buf=new Float32Array(16384)
+  this.pos=this.phase=0
+  this.span=Math.round(sampleRate*.055)
+  this.speed=1
+  this.port.onmessage=e=>this.speed=2**(e.data/12)
+ }
+ read(phase){
+  const i=this.pos-8-phase*this.span,n=Math.floor(i),f=i-n
+  return this.buf[n&16383]*(1-f)+this.buf[(n+1)&16383]*f
+ }
+ process(inputs,outputs){
+  const x=inputs[0][0],y=outputs[0][0]
+  for(let i=0;i<y.length;i++){
+   const v=x?x[i]:0
+   this.buf[this.pos&16383]=v
+   const a=this.phase,b=(a+.5)%1,w=.5-.5*Math.cos(2*Math.PI*a)
+   y[i]=this.speed===1?v:this.read(a)*w+this.read(b)*(1-w)
+   this.phase=(a+(1-this.speed)/this.span+1)%1
+   this.pos++
+  }
+  return true
+ }
+}
+registerProcessor('voice-pitch',Pitch)`
+$('pitch').oninput=()=>{
+ const n=Number($('pitch').value)
+ $('tone').textContent=n===0?'Natural':(n>0?'High +':'Low ')+n
+ shifter?.port.postMessage(n)
+}
+$('natural').onclick=()=>{$('pitch').value=0;$('pitch').oninput()}
+async function enableAudio(){
+ context=new AudioContext()
+ const ready=context.resume()
+ try{
+ audio=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true},video:false})
+ await ready
+ const input=context.createMediaStreamSource(audio),out=context.createMediaStreamDestination()
+ const url=URL.createObjectURL(new Blob([pitchModule],{type:'text/javascript'}))
+ try{
+  await context.audioWorklet.addModule(url)
+  shifter=new AudioWorkletNode(context,'voice-pitch',{outputChannelCount:[1]})
+  input.connect(shifter).connect(out)
+  $('voice').hidden=false
+ }catch{
+  input.connect(out)
+  $('plain').hidden=false
+ }finally{URL.revokeObjectURL(url)}
+ outputTrack=out.stream.getAudioTracks()[0]
+ stream.addTrack(outputTrack)
+ const meter=context.createAnalyser(),data=new Float32Array(512)
+ meter.fftSize=512;input.connect(meter)
+ function tick(){
+  meter.getFloatTimeDomainData(data)
+  $('level').value=Math.min(1,Math.sqrt(data.reduce((a,x)=>a+x*x,0)/512)*5)
+  meterFrame=requestAnimationFrame(tick)
+ }
+ tick();$('meter').hidden=false;$('mic').textContent='Mute mic'
+ audio.getAudioTracks()[0].onended=()=>{outputTrack.enabled=false;note('Mic disconnected. Restart preview to reconnect.')}
+ }catch(e){halt(audio);audio=null;context.close();context=null;throw e}
+}
 $('mic').onclick=async()=>{
  if(!audio){
  $('mic').disabled=$('go').disabled=true
- try{audio=await navigator.mediaDevices.getUserMedia({audio:true});stream.addTrack(audio.getAudioTracks()[0])}
- catch{note('Microphone access unavailable.');return}
+ try{await enableAudio()}catch{note('Allow microphone access and try again.')}
  finally{$('mic').disabled=$('go').disabled=false}
- }else audio.getAudioTracks()[0].enabled=!audio.getAudioTracks()[0].enabled
- $('mic').textContent=audio.getAudioTracks()[0].enabled?'Mute':'Unmute'
+ return
+ }
+ const t=audio.getAudioTracks()[0]
+ outputTrack.enabled=t.enabled=!t.enabled
+ $('mic').textContent=t.enabled?'Mute mic':'Unmute mic'
+}
+$('only').onclick=async()=>{
+ $('sources').hidden=true
+ stream=new MediaStream()
+ try{
+ await enableAudio()
+ $('state').textContent='MIC ONLY · PREVIEW'
+ $('tools').hidden=false;$('faceTools').hidden=true
+ $('counter').closest('.row').hidden=$('number').closest('.row').hidden=true
+ $('go').disabled=false;$('stop').textContent='Stop preview'
+ note('Audio only. Your camera is off. Watch the mic meter as you speak.')
+ }catch{$('sources').hidden=false;note('Allow microphone access to use Mic only.')}
+}
+$('corner').onchange=()=>{
+ const c=$('corner').value
+ move(c.endsWith('r')?1280-box.w-24:24,c.startsWith('b')?696-box.w*.75:24,box.w)
 }
 function closeAll(){
+ cancelAnimationFrame(meterFrame);context?.close();context=null
+ $('tools').hidden=true
  clearInterval(frame);halt(source?.srcObject);halt(cam?.srcObject);halt(audio);mix.hidden=true;$('badge').hidden=true
  active=false;stream?.getTracks().forEach(t=>t.stop());peers.forEach(p=>p.close());peers.clear();socket?.disconnect()
 }
@@ -196,7 +281,7 @@ function peer(id){
  p.pending=[]
  p.onicecandidate=e=>{if(e.candidate)socket.emit('signal',id,{ice:e.candidate.toJSON()})}
  p.onconnectionstatechange=()=>{if(p.connectionState==='failed')note('Video connection failed. Try another network.')}
- p.ontrack=e=>{v.srcObject=e.streams[0];v.hidden=false;v.controls=true;v.play().catch(()=>note('Tap play on the video.'))}
+ p.ontrack=e=>{v.srcObject=e.streams[0];v.hidden=false;v.style.height=v.srcObject.getVideoTracks().length?'100%':'60px';v.controls=true;v.play().catch(()=>note('Tap play on the video.'))}
  return p
 }
 function end(){
@@ -247,7 +332,7 @@ async function connect(){
  if(!r){socket.disconnect();btn.disabled=false;return note('Room unavailable, full, or sign-in required.')}
  active=true;btn.hidden=true;$('stop').hidden=false;$('state').textContent='🔴 LIVE'
  $('message').disabled=$('send').disabled=!token
- if(code){socket.hostId=r.host;$('heading').textContent=r.title;note('Connecting to video…');v.onplaying=()=>note('Watching live.')}
+ if(code){socket.hostId=r.host;$('heading').textContent=r.title;note('Connecting to video…');v.onplaying=()=>note(v.srcObject?.getVideoTracks().length?'Watching live.':'Listening live · mic only.')}
  else{
  $('settings').hidden=true;$('badge').hidden=false;$('state').hidden=true;$('mic').disabled=!audio;$('title').disabled=true;$('stop').textContent='End stream'
  $('invite').value=location.origin+'/#'+r;$('invite').hidden=$('copy').hidden=false;note('You are live. Check your stream before sharing the link.')
