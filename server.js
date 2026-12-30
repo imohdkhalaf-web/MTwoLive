@@ -30,13 +30,48 @@ io.use(async(s,next)=>{
 })
 io.on('connection',s=>{
  let room,last=0
- const count=()=>io.to(room.code).emit('count',room.viewers.size)
+ const count=()=>{
+  room.peak=Math.max(room.peak||0,room.viewers.size)
+  io.to(room.code).emit('count',room.viewers.size,room.peak)
+ }
+ let lastHeart=0
+ const broadcastPoll=()=>{
+  const p=room.poll
+  if(!p)return
+  const totals=[0,0]
+  for(const n of p.votes.values())totals[n]++
+  io.to(room.code).emit('poll',{id:p.id,q:p.q,choices:p.choices,totals,closed:p.closed})
+ }
+ s.on('heart',()=>{
+  if(!room||s===room.host||Date.now()-lastHeart<400)return
+  lastHeart=Date.now();io.to(room.code).emit('heart')
+ })
+ s.on('createPoll',data=>{
+  if(!room||s!==room.host||room.poll&&!room.poll.closed)return
+  if(![data?.q,data?.a,data?.b].every(x=>typeof x==='string'&&x.trim()&&x.length<=100))return
+  room.poll={id:randomBytes(8).toString('hex'),q:data.q,choices:[data.a,data.b],votes:new Map(),closed:false}
+  broadcastPoll()
+ })
+ s.on('vote',(id,n)=>{
+  const p=room?.poll
+  if(!p||p.closed||p.id!==id||![0,1].includes(n)||s===room.host)return
+  p.votes.set(s.id,n);broadcastPoll()
+ })
+ s.on('endPoll',()=>{
+  if(room?.host!==s||!room.poll)return
+  room.poll.closed=true;broadcastPoll()
+ })
+ s.on('scene',id=>{
+  if(room?.host!==s||!['liveView','soon','brb','afk'].includes(id))return
+  room.scene=id;io.to(room.code).emit('scene',id)
+ })
+
  s.on('host',(options,ack)=>{
  const {title,thumb,category,visibility}=options||{}
  if(typeof ack!=='function')return
  if(!s.alias||room)return ack(null)
  const code=randomBytes(16).toString('hex')
- room={code,public:visibility==='public',category:['Gaming','Chat','Creative'].includes(category)?category:'Chat',
+ room={code,relay:options?.relay===true,public:visibility==='public',category:['Gaming','Chat','Creative'].includes(category)?category:'Chat',
  thumb:typeof thumb==='string'&&thumb.length<150000&&/^data:image\/jpeg;base64,[a-zA-Z0-9+/=]+$/.test(thumb)?thumb:'',
  title:String(title||'Live studio').slice(0,60),host:s,viewers:new Set()}
  rooms.set(code,room);s.join(code);ack(code)
@@ -46,8 +81,16 @@ io.on('connection',s=>{
  const r=rooms.get(code)
  if(room||!r||r.viewers.size>=5)return ack(null)
  room=r;r.viewers.add(s.id);s.join(code)
- ack({title:r.title,host:r.host.id});count();r.host.emit('viewer',s.id)
+ ack({title:r.title,host:r.host.id,relay:r.relay});count();broadcastPoll();s.emit('scene',r.scene||'liveView');if(!r.relay)r.host.emit('viewer',s.id)
  })
+ for(const [event,max] of [['frame',110000],['sound',16000]]){
+ let lastPacket=0
+ s.on(event,data=>{
+ if(room?.host!==s||!room.relay||room.scene!=='liveView'||!Buffer.isBuffer(data)||!data.length||data.length>max||data.length%2&&event==='sound')return
+ if(Date.now()-lastPacket<(event==='frame'?60:12))return
+ lastPacket=Date.now();s.to(room.code).volatile.emit(event,data)
+ })
+ }
  s.on('signal',(id,data)=>{
  if(room&&(s===room.host?room.viewers.has(id):room.host.id===id))
  io.to(id).emit('signal',s.id,data)
