@@ -34,6 +34,63 @@ io.on('connection',s=>{
   room.peak=Math.max(room.peak||0,room.viewers.size)
   io.to(room.code).emit('count',room.viewers.size,room.peak)
  }
+ // A raised hand is never permission to send images.
+ const roster=()=>{
+  if(!room)return
+  room.host.emit('hands',[...room.hands].map(([id,name])=>({id,name})))
+ }
+ function announceGuest(){
+  const g=room.guest
+  const info=g?{name:g.name,phase:g.phase,key:g.key,corner:g.corner}:null
+  room.host.emit('guestStatus',info)
+  for(const id of room.viewers){
+   const mine=g?.id===id
+   io.to(id).emit('guestStatus',mine?{...info,mine:true}:g?.phase==='live'?info:null)
+  }
+ }
+ function dismiss(){
+  if(room.guest)clearTimeout(room.guest.timeout)
+  room.guest=null;announceGuest();roster()
+ }
+ let lastPic=0
+ s.on('hand',up=>{
+  if(!room?.viewers.has(s.id)||room.guest?.id===s.id)return
+  if(up===true)room.hands.set(s.id,s.label)
+  else room.hands.delete(s.id)
+  s.emit('raised',room.hands.has(s.id));roster()
+ })
+ s.on('inviteCam',id=>{
+  if(!room||room.host!==s||room.guest||!room.hands.has(id)||room.scene!=='liveView')return
+  room.guest={id,name:room.hands.get(id),key:randomBytes(12).toString('hex'),phase:'invited',corner:'tl'}
+  room.hands.delete(id);io.to(id).emit('raised',false)
+  room.guest.timeout=setTimeout(dismiss,90000)
+  announceGuest();roster()
+ })
+ s.on('readyCam',key=>{
+  const g=room?.guest
+  if(!g||g.id!==s.id||g.key!==key||g.phase!=='invited'||room.scene!=='liveView')return
+  g.phase='ready';announceGuest()
+ })
+ s.on('airCam',key=>{
+  const g=room?.guest
+  if(!g||room.host!==s||g.key!==key||g.phase!=='ready'||room.scene!=='liveView')return
+  clearTimeout(g.timeout);g.phase='live';announceGuest()
+ })
+ s.on('cornerCam',(key,c)=>{
+  if(room?.host!==s||!room.guest||room.guest.key!==key||!['tl','tr','bl','br'].includes(c))return
+  room.guest.corner=c;announceGuest()
+ })
+ s.on('endCam',key=>{
+  const g=room?.guest
+  if(g&&g.key===key&&(room.host===s||g.id===s.id))dismiss()
+ })
+ s.on('guestFrame',(key,bytes)=>{
+  const g=room?.guest
+  if(!g||g.id!==s.id||g.phase!=='live'||g.key!==key||room.scene!=='liveView'||Date.now()-lastPic<90)return
+  if(!Buffer.isBuffer(bytes)||bytes.length>45000||bytes[0]!==255||bytes[1]!==216)return
+  lastPic=Date.now()
+  s.to(room.code).volatile.emit('guestFrame',key,bytes)
+ })
  let lastHeart=0
  const broadcastPoll=()=>{
   const p=room.poll
@@ -63,7 +120,8 @@ io.on('connection',s=>{
  })
  s.on('scene',id=>{
   if(room?.host!==s||!['liveView','soon','brb','afk'].includes(id))return
-  room.scene=id;io.to(room.code).emit('scene',id)
+  if(id!=='liveView'&&room.guest)dismiss()
+ room.scene=id;io.to(room.code).emit('scene',id)
  })
 
  s.on('host',(options,ack)=>{
@@ -71,7 +129,7 @@ io.on('connection',s=>{
  if(typeof ack!=='function')return
  if(!s.alias||room)return ack(null)
  const code=randomBytes(16).toString('hex')
- room={code,relay:options?.relay===true,public:visibility==='public',category:['Gaming','Chat','Creative'].includes(category)?category:'Chat',
+ room={code,hands:new Map(),serial:0,relay:options?.relay===true,public:visibility==='public',category:['Gaming','Chat','Creative'].includes(category)?category:'Chat',
  thumb:typeof thumb==='string'&&thumb.length<150000&&/^data:image\/jpeg;base64,[a-zA-Z0-9+/=]+$/.test(thumb)?thumb:'',
  title:String(title||'Live studio').slice(0,60),host:s,viewers:new Set()}
  rooms.set(code,room);s.join(code);ack(code)
@@ -80,8 +138,8 @@ io.on('connection',s=>{
  if(typeof ack!=='function')return
  const r=rooms.get(code)
  if(room||!r||r.viewers.size>=5)return ack(null)
- room=r;r.viewers.add(s.id);s.join(code)
- ack({title:r.title,host:r.host.id,relay:r.relay});count();broadcastPoll();s.emit('scene',r.scene||'liveView');if(!r.relay)r.host.emit('viewer',s.id)
+ room=r;r.viewers.add(s.id);s.label=(s.alias||'Viewer')+' #'+(++r.serial);s.join(code)
+ ack({title:r.title,host:r.host.id,relay:r.relay,public:r.public,label:s.label});count();broadcastPoll();announceGuest();s.emit('scene',r.scene||'liveView');if(!r.relay)r.host.emit('viewer',s.id)
  })
  for(const [event,max] of [['frame',110000],['sound',16000]]){
  let lastPacket=0
@@ -102,8 +160,8 @@ io.on('connection',s=>{
  s.on('disconnect',()=>{
  if(!room)return
  if(s===room.host){
- rooms.delete(room.code);io.to(room.code).emit('ended');io.in(room.code).disconnectSockets()
- }else{room.viewers.delete(s.id);room.host.emit('gone',s.id);count()}
+ clearTimeout(room.guest?.timeout);rooms.delete(room.code);io.to(room.code).emit('ended');io.in(room.code).disconnectSockets()
+ }else{room.viewers.delete(s.id);room.hands.delete(s.id);if(room.guest?.id===s.id)dismiss();else roster();room.host.emit('gone',s.id);count()}
  })
 })
 server.listen(PORT)
