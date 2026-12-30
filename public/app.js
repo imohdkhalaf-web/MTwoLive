@@ -212,11 +212,13 @@ function drawLabel(){
 let picked,peak=0,gain,testRecorder,testURL,measuring=false
 const cards={liveView:'',soon:'Starting Soon',brb:'Be Right Back',afk:'Away from keyboard'}
 function showCard(id){
+ blocked=id!=='liveView';$('guestPanel').hidden=blocked;updateHand()
  relayEpoch++;stopRelayAudio();if(code&&id!=='liveView')mix.hidden=true
  $('cover').textContent=cards[id]||''
  $('cover').hidden=id==='liveView'||(!code&&!!source)
 }
 function attachRoom(){
+ setupGuests()
  receiveRelay()
  socket.on('scene',id=>{if(code)showCard(id)})
  socket.on('heart',()=>{
@@ -531,6 +533,7 @@ $('corner').onchange=()=>{
  move(c.endsWith('r')?1280-box.w-24:24,c.startsWith('b')?696-box.w*.75:24,box.w)
 }
 function closeAll(){
+ renderGuest(null)
  wide(false);if(document.fullscreenElement)document.exitFullscreen().catch(()=>{})
  stopRelay()
  stopTest();$('cover').hidden=$('share').hidden=$('social').hidden=true
@@ -602,6 +605,12 @@ async function connect(){
  socket.on('connect',()=>socket.emit(code?'watch':'host',code||{title:$('title').value,visibility:$('visibility').value,category:$('category').value,relay:$('relay').checked,thumb},r=>{
  if(!r){socket.disconnect();btn.disabled=false;return note('Room unavailable, full, or sign-in required.')}
  active=true;started=Date.now()
+ $('guestPanel').hidden=blocked
+ if(code){
+ $('audience').textContent=(r.public?'Public stream. Anyone can watch.':'Invite-only stream. Anyone with the link can watch.')+' You are '+r.label+'.'
+ $('hand').textContent='Join on camera'
+ }
+ renderGuest(null)
  $('social').hidden=false;$('heart').hidden=!code;$('newPoll').hidden=!!code
  $('share').hidden=!!code;$('testPanel').hidden=true
  if(!code){socket.emit('scene',scene);if($('relay').checked)runRelay()}
@@ -692,3 +701,116 @@ function receiveRelay(){
  node.start(nextTime);nextTime+=buf.duration
  })
 }
+
+// Guest previews stay on this device. The server must confirm both approvals.
+let guest=null,localCam=null,camInterval,staleTimer,raised=false,decoding=false,opening=false,blocked=false
+const tile=$('guestTile'),localVideo=$('localVideo')
+function releaseCamera(){
+ clearInterval(camInterval);camInterval=null
+ halt(localCam);localCam=null;localVideo.srcObject=null;localVideo.hidden=true
+}
+function exitGuest(){
+ if(guest&&(guest.mine||!code))socket?.emit('endCam',guest.key)
+ renderGuest(null)
+}
+function updateHand(){
+ $('hand').hidden=!code||!!guest?.mine||blocked
+ $('hand').textContent=raised?'Cancel request':'Join on camera'
+ $('hand').setAttribute('aria-pressed',String(raised))
+ if(code&&!guest?.mine)$('guestNote').textContent=raised?'Waiting for an invitation. Camera off.':'Raise your hand to request a guest spot. Camera stays off.'
+}
+function renderGuest(next){
+ if(guest?.key!==next?.key||!next){
+  releaseCamera();tile.hidden=true;clearTimeout(staleTimer)
+ }
+ guest=next
+ const mine=!!next?.mine,live=next?.phase==='live'
+ $('stageStop').hidden=!mine||!live
+ $('manageCam').hidden=!!code||!next
+ $('camQueue').hidden=!!code||!!next||blocked
+ $('airCam').hidden=next?.phase!=='ready'
+ $('cornerCam').hidden=!live
+ $('guestConsent').hidden=!mine
+ $('camPreview').hidden=!!localCam||live
+ $('acceptCam').hidden=!localCam||next?.phase!=='invited'
+ $('camStop').textContent=live?'Stop sharing camera':'Decline / cancel'
+ $('camStop').className=live?'red':''
+ updateHand()
+ if(!next)return
+ tile.dataset.corner=next.corner
+ $('guestName').textContent=next.name
+ if(!code){
+  $('cornerCam').value=next.corner
+  $('hostGuest').textContent=next.name+({invited:' · waiting for consent',ready:' · ready to go live',live:' · on camera'}[next.phase])
+ }
+ if(mine){
+  $('guestNote').textContent=live?'● LIVE · Everyone watching can see you.':next.phase==='ready'?'Approved. Waiting for the host to put you on screen.':'The host invited you. Preview privately before deciding.'
+  if(live&&!camInterval)sendCamera(next.key)
+ }
+}
+$('hand').onclick=()=>socket.emit('hand',!raised)
+$('stageStop').onclick=$('camStop').onclick=$('removeCam').onclick=exitGuest
+$('airCam').onclick=()=>{if(guest)socket.emit('airCam',guest.key)}
+$('cornerCam').onchange=()=>{if(guest)socket.emit('cornerCam',guest.key,$('cornerCam').value)}
+$('camPreview').onclick=async()=>{
+ if(opening||!guest?.mine||guest.phase!=='invited')return
+ opening=true;$('camPreview').disabled=true
+ const key=guest.key
+ try{
+ const media=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:{ideal:480}},audio:false})
+ if(key!==guest?.key||!active||document.hidden){halt(media);return}
+ localCam=media;localVideo.srcObject=media;localVideo.hidden=false
+ media.getVideoTracks()[0].onended=()=>{if(guest?.key===key)exitGuest()}
+ await localVideo.play()
+ if(key===guest?.key)renderGuest(guest)
+ }catch{
+ if(key===guest?.key){releaseCamera();renderGuest(guest);$('guestNote').textContent='Preview unavailable. Allow camera access and try again.'}
+ }finally{opening=false;$('camPreview').disabled=false}
+}
+$('acceptCam').onclick=()=>{
+ if(localCam&&localVideo.videoWidth&&guest?.mine&&guest.phase==='invited')socket.emit('readyCam',guest.key)
+}
+function sendCamera(key){
+ if(!localCam)return exitGuest()
+ const c=document.createElement('canvas'),pen=c.getContext('2d')
+ c.width=320;c.height=240
+ let busy=false
+ function draw(){
+ if(busy||!localCam||localVideo.readyState<2||!socket.connected||!socket.io.engine.transport.writable)return
+ const w=localVideo.videoWidth,h=localVideo.videoHeight,k=Math.min(320/w,240/h)
+ pen.fillStyle='#08090d';pen.fillRect(0,0,320,240)
+ pen.drawImage(localVideo,(320-w*k)/2,(240-h*k)/2,w*k,h*k)
+ $('guestImage').getContext('2d').drawImage(c,0,0);tile.hidden=false
+ busy=true
+ c.toBlob(async blob=>{
+ try{
+ const bytes=await blob?.arrayBuffer()
+ if(bytes&&key===guest?.key&&guest.phase==='live'&&localCam&&active&&!document.hidden)socket.volatile.emit('guestFrame',key,bytes)
+ }finally{busy=false}
+ },'image/jpeg',.64)
+ }
+ camInterval=setInterval(draw,140);draw()
+}
+function setupGuests(){
+ socket.on('hands',people=>{
+ if(code)return
+ const q=$('camQueue');q.replaceChildren()
+ if(!people.length)element(q,'p','Ask viewers to tap Join on camera.')
+ for(const person of people)element(q,'button','Invite '+person.name).onclick=()=>socket.emit('inviteCam',person.id)
+ })
+ socket.on('raised',value=>{raised=value;updateHand()})
+ socket.on('guestStatus',next=>{if(active)renderGuest(next)})
+ socket.on('guestFrame',async(key,bytes)=>{
+ if(decoding||guest?.key!==key||guest.phase!=='live'||guest.mine)return
+ decoding=true
+ try{
+ const bmp=await createImageBitmap(new Blob([bytes],{type:'image/jpeg'}))
+ if(guest?.key===key&&active){
+ $('guestImage').getContext('2d').drawImage(bmp,0,0,320,240);tile.hidden=false
+ clearTimeout(staleTimer);staleTimer=setTimeout(()=>tile.hidden=true,2200)
+ }
+ bmp.close()
+ }catch{}finally{decoding=false}
+ })
+}
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&guest?.mine)exitGuest()})
