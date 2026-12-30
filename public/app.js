@@ -161,10 +161,11 @@ function drawFeed(el,x,y,w,h,effect){
   ctx.imageSmoothingEnabled=false;ctx.drawImage(mini,x,y,w,h)
  }else ctx.drawImage(el,x,y,w,h)
  if(name==='Laser'){
+  if(!sharing||el===cam)track(el)
   ctx.beginPath();ctx.rect(x,y,w,h);ctx.clip()
   ctx.shadowColor='#ff0035';ctx.shadowBlur=20
   for(const i of [-1,1]){
-   const a=x+w*(.5+i*.105),b=y+h*.43
+   const eye=eyes?.[i===-1?0:1],a=x+w*(eye?.x??(.5+i*.105)),b=y+h*(eye?.y??.43)
    ctx.beginPath();ctx.moveTo(a,b);ctx.lineTo(x+w*(.5+i*.7),y+h*(.65+.12*Math.sin(performance.now()/500)))
    ctx.lineWidth=w*.018;ctx.strokeStyle='#ff0035';ctx.stroke()
    ctx.strokeStyle='white';ctx.lineWidth=w*.005;ctx.stroke()
@@ -178,7 +179,7 @@ function card(){
  ctx.fillStyle=g;ctx.fillRect(0,0,1280,720)
  ctx.save();ctx.textAlign='center';ctx.fillStyle='white'
  ctx.font='bold 32px system-ui';ctx.fillText('◉  MtwoLive',640,225)
- ctx.font='900 98px system-ui';ctx.fillText(scene==='soon'?'Starting Soon':'Be Right Back',640,396)
+ ctx.font='900 98px system-ui';ctx.fillText(cards[scene],640,396)
  ctx.font='34px system-ui';ctx.fillText($('title').value||'Stay tuned',640,485,1100)
  ctx.fillRect(440+300*(1+Math.sin(performance.now()/800))/2,548,100,7);ctx.restore()
 }
@@ -188,13 +189,13 @@ function syncMic(){
  outputTrack.enabled=on
  $('mic').textContent=on?'Mute mic':'Unmute mic'
 }
-for(const id of ['liveView','soon','brb'])$(id).onclick=()=>{
+for(const id of ['liveView','soon','brb','afk'])$(id).onclick=()=>{
  scene=id
- for(const k of ['liveView','soon','brb'])$(k).classList.toggle('red',id===k)
+ for(const k of Object.keys(cards))$(k).classList.toggle('red',id===k)
  if(id!=='liveView'&&audio)audio.getAudioTracks()[0].enabled=false
  $('mic').disabled=id!=='liveView'||(active&&!audio)
- syncMic();paint()
- note(id==='liveView'?'Video showing. Check your mic before speaking.':'Video covered and mic muted. Capture stays active. Tap Show video to return.')
+ syncMic();if(source)paint();showCard(id);if(active)socket.emit('scene',id)
+ note(id==='liveView'?'Video showing. Check your mic before speaking.':'Video covered and mic muted. Capture stays active. Tap Resume to return.')
 }
 $('rotate').onclick=()=>{rotation=(rotation+1)%4; $('rotate').textContent='Rotate · '+rotation*90+'°'}
 $('apply').onclick=()=>{caption=$('caption').value.trim()}
@@ -208,19 +209,157 @@ function drawLabel(){
  ctx.fillStyle='#090914cc';ctx.fillRect(b.x,b.y,b.w,b.h)
  ctx.fillStyle=$('ink').value;ctx.fillText(caption,b.x+20,b.y+b.h/2,b.w-40);ctx.restore()
 }
-$('flip').onclick=async()=>{
+let picked,peak=0,gain,testRecorder,testURL,measuring=false
+const cards={liveView:'',soon:'Starting Soon',brb:'Be Right Back',afk:'Away from keyboard'}
+function showCard(id){
+ relayEpoch++;stopRelayAudio();if(code&&id!=='liveView')mix.hidden=true
+ $('cover').textContent=cards[id]||''
+ $('cover').hidden=id==='liveView'||(!code&&!!source)
+}
+function attachRoom(){
+ receiveRelay()
+ socket.on('scene',id=>{if(code)showCard(id)})
+ socket.on('heart',()=>{
+ const h=element($('stage'),'span','♥','love')
+ h.style.left=(50+Math.random()*42)+'%';setTimeout(()=>h.remove(),1700)
+ })
+ socket.on('poll',p=>{
+ const box=$('pollbox')
+ box.hidden=false;box.replaceChildren()
+ element(box,'h3',p.q)
+ p.choices.forEach((opt,i)=>{
+ const b=element(box,'button',opt+' · '+p.totals[i])
+ b.disabled=!code||p.closed
+ b.setAttribute('aria-pressed',String(picked===p.id+i))
+ b.onclick=()=>{picked=p.id+i;socket.emit('vote',p.id,i)}
+ })
+ if(p.closed)element(box,'p','Poll closed')
+ else if(!code)element(box,'button','Close poll').onclick=()=>socket.emit('endPoll')
+ $('newPoll').disabled=!p.closed
+ })
+}
+$('heart').onclick=()=>socket.emit('heart')
+$('newPoll').onclick=()=>{$('ask').hidden=!$('ask').hidden}
+$('publishPoll').onclick=()=>{
+ const [q,a,b]=['question','choiceA','choiceB'].map(k=>$(k).value.trim())
+ if(!q||!a||!b||a===b)return note('Enter a question and two different choices.')
+ socket.emit('createPoll',{q,a,b});$('ask').hidden=true
+}
+$('share').onclick=async()=>{
+ try{if(navigator.share)await navigator.share({title:'MtwoLive',url:$('invite').value})
+ else $('copy').click()}catch(e){if(e.name!=='AbortError')$('copy').click()}
+}
+function wide(on){
+ $('stage').classList.toggle('wide',on)
+ $('full').textContent=on?'✕':'⛶'
+ document.body.style.overflow=on?'hidden':''
+}
+document.addEventListener('fullscreenchange',()=>wide(!!document.fullscreenElement))
+document.addEventListener('keydown',e=>{if(e.key==='Escape')wide(false)})
+$('full').onclick=async()=>{
+ const stage=$('stage')
+ if(document.fullscreenElement){await document.exitFullscreen();return}
+ if(stage.classList.contains('wide'))return wide(false)
+ wide(true)
+ try{await stage.requestFullscreen?.()}catch{/* Keep in-page fullscreen. */}
+}
+$('volume').oninput=()=>{
+ $('percent').textContent=$('volume').value+'%'
+ if(gain)gain.gain.setTargetAtTime(+$('volume').value/100,context.currentTime,.015)
+}
+function stopTest(){
+ $('testAudio').pause()
+ if(testURL)URL.revokeObjectURL(testURL)
+ $('testAudio').hidden=true
+}
+$('testMic').onclick=async()=>{
+ if(active||measuring)return
+ if(!outputTrack?.enabled)return $('micResult').textContent='Resume and unmute your mic first.'
+ stopTest();measuring=true
+ $('go').disabled=$('testMic').disabled=true
+ let max=0,chunks=[]
+ $('micResult').textContent='Speak for three seconds…'
+ const id=setInterval(()=>max=Math.max(max,$('level').value),50)
+ try{
+ await context.resume()
+ if(window.MediaRecorder){
+ testRecorder=new MediaRecorder(new MediaStream([outputTrack]))
+ testRecorder.ondataavailable=e=>chunks.push(e.data)
+ testRecorder.onstop=()=>{
+ if(!chunks.length||active)return
+ testURL=URL.createObjectURL(new Blob(chunks,{type:testRecorder.mimeType}))
+ $('testAudio').src=testURL;$('testAudio').hidden=false
+ }
+ testRecorder.start()
+ }
+ }catch{}
+ setTimeout(()=>{
+ clearInterval(id);if(testRecorder?.state==='recording')testRecorder.stop()
+ $('micResult').textContent=max>.015?'Sound detected.':'No signal. Check mic permission and volume.'
+ measuring=false;$('go').disabled=$('testMic').disabled=false
+ },3000)
+}
+let eyes,lastSample=0,detector
+$('look').onchange=async()=>{
+ eyes=null;$('tracker').textContent=''
+ if($('look').value!=='Laser'||detector)return
+ $('tracker').textContent='Loading on-device eye tracking…'
+ try{
+ const path='https://cdn.jsdelivr.net/npm/@mediapipe/tasks-vision@0.10.14'
+ const {FaceDetector,FilesetResolver}=await import(path+'/vision_bundle.mjs')
+ detector=await FaceDetector.createFromOptions(await FilesetResolver.forVisionTasks(path+'/wasm'),{
+ baseOptions:{modelAssetPath:'https://storage.googleapis.com/mediapipe-models/face_detector/blaze_face_short_range/float16/1/blaze_face_short_range.tflite'},runningMode:'VIDEO'})
+ $('tracker').textContent='Eye tracking ready. Face the camera.'
+ }catch{$('tracker').textContent='Tracking unavailable. Using fixed beams.'}
+}
+function track(el){
+ if(!detector||performance.now()-lastSample<95)return
+ lastSample=performance.now()
+ try{eyes=detector.detectForVideo(el,lastSample).detections[0]?.keypoints?.slice(0,2).sort((a,b)=>a.x-b.x)}
+ catch{eyes=null;detector=null;$('tracker').textContent='Using fixed beams.'}
+}
+$('rgb').onclick=()=>{const b=$('rgb');b.setAttribute('aria-pressed',String(b.getAttribute('aria-pressed')!=='true'))}
+function border(x,y,w,h){
+ if($('rgb').getAttribute('aria-pressed')!=='true')return
+ ctx.save()
+ const g=ctx.createLinearGradient(x,y,x+w,y+h)
+ for(let i=0;i<=6;i++)g.addColorStop(i/6,'hsl('+((performance.now()/14+i*60)%360)+' 95% 58%)')
+ ctx.strokeStyle=g;ctx.lineWidth=12;ctx.strokeRect(x+6,y+6,w-12,h-12);ctx.restore()
+}
+async function switchCamera(next){
  const old=sharing?cam:source
  if(!old)return note('Add a facecam first.')
- const next=facing==='user'?'environment':'user'
- $('flip').disabled=true
+ const track=old.srcObject.getVideoTracks()[0],previous=track.getSettings().facingMode||facing
+ const ended=track.onended
+ $('camera').disabled=$('flip').disabled=$('face').disabled=true
+ const open=async mode=>player(await navigator.mediaDevices.getUserMedia({video:{facingMode:{exact:mode}}}))
+ let fresh
  try{
-  const fresh=await player(await navigator.mediaDevices.getUserMedia({video:{facingMode:{exact:next}}}))
-  if(sharing)cam=fresh
-  else{fresh.srcObject.getVideoTracks()[0].onended=old.srcObject.getVideoTracks()[0].onended;source=fresh}
-  facing=next;halt(old.srcObject)
- }catch{note('Could not switch cameras. Check that another camera is available.')}
- finally{$('flip').disabled=false}
+ if(track.readyState==='live'&&track.getSettings().facingMode===next)return
+ try{fresh=await open(next)}
+ catch(err){
+ if(['NotAllowedError','OverconstrainedError','NotFoundError'].includes(err.name))throw err
+ track.onended=null;track.stop()
+ fresh=await open(next)
+ }
+ facing=next
+ }catch{
+ if(track.readyState==='ended'){
+ try{fresh=await open(previous)}catch{note('Camera unavailable. Reconnect your camera and retry.');return}
+ }
+ note('That camera is unavailable. Keeping the previous view.')
+ }finally{
+ if(fresh){
+ if(sharing)cam=fresh
+ else{source=fresh;fresh.srcObject.getVideoTracks()[0].onended=ended}
+ halt(old.srcObject);eyes=null
+ }
+ $('camera').value=facing
+ $('camera').disabled=$('flip').disabled=$('face').disabled=false
+ }
 }
+$('flip').onclick=()=>switchCamera(facing==='user'?'environment':'user')
+$('camera').onchange=()=>switchCamera($('camera').value)
 async function combo(screen){
  if(screen&&!navigator.mediaDevices?.getDisplayMedia)return note('Screen capture is unavailable here. Try Camera + mic.')
  const resuming=new AudioContext()
@@ -240,7 +379,7 @@ $('allMedia').onclick=()=>combo(true)
 function paint(){
  if(scene!=='liveView')return card()
  ctx.fillStyle='#07070b';ctx.fillRect(0,0,1280,720)
- if(source.readyState>=2){
+ if(source?.readyState>=2){
  const k=rotation%2?Math.min(720/source.videoWidth,1280/source.videoHeight):Math.min(1280/source.videoWidth,720/source.videoHeight)
  const w=source.videoWidth*k,h=source.videoHeight*k
  ctx.save();ctx.translate(640,360);ctx.rotate(rotation*Math.PI/2)
@@ -248,9 +387,10 @@ function paint(){
  }
  if(cam?.readyState>=2){
  const {x,y,w}=box
- drawFeed(cam,x,y,w,w*.75,true);ctx.strokeStyle='#ff3255';ctx.lineWidth=5;ctx.strokeRect(x,y,w,w*.75)
+ drawFeed(cam,x,y,w,w*.75,true);ctx.strokeStyle='#ff3255';ctx.lineWidth=5;ctx.strokeRect(x,y,w,w*.75);border(x,y,w,w*.75)
  if(!locked){ctx.fillStyle='#ff3255';ctx.fillRect(x+w-22,y+w*.75-22,22,22)}
  }
+ if(!cam)border(0,0,1280,720)
  if($('counter').checked){
  const t=($('label').value||'Count')+'   '+$('number').textContent
  ctx.font='bold 36px system-ui';ctx.fillStyle='#13131eed';ctx.fillRect(26,620,ctx.measureText(t).width+48,72)
@@ -261,7 +401,7 @@ function paint(){
 $('face').onclick=async()=>{
  if(cam){halt(cam.srcObject);cam=null;$('face').textContent='Add facecam';return}
  $('face').disabled=true
- try{cam=await player(await navigator.mediaDevices.getUserMedia({video:{aspectRatio:4/3}}));$('corner').onchange();$('face').textContent='Hide facecam';note('Drag the camera, pinch, pull its red corner or use the slider.')}
+ try{cam=await player(await navigator.mediaDevices.getUserMedia({video:{aspectRatio:4/3}}));$('camera').value=facing=cam.srcObject.getVideoTracks()[0].getSettings().facingMode||'user';$('corner').onchange();$('face').textContent='Hide facecam';note('Drag the camera, pinch, pull its red corner or use the slider.')}
  catch{note('Camera unavailable. Screen sharing continues.')}
  finally{$('face').disabled=false}
 }
@@ -270,6 +410,7 @@ async function preview(display){
  try{
  sharing=display
  source=await player(await (display?navigator.mediaDevices.getDisplayMedia({video:true,audio:false}):navigator.mediaDevices.getUserMedia({video:true})))
+ if(!display)$('camera').value=facing=source.srcObject.getVideoTracks()[0].getSettings().facingMode||'user'
  source.srcObject.getVideoTracks()[0].onended=()=>{closeAll();location.href='/'}
  mix.hidden=false;paint();frame=setInterval(paint,40);stream=mix.captureStream(25)
  $('state').textContent='PREVIEW';$('tools').hidden=false;$('faceTools').hidden=!display;$('go').disabled=false
@@ -334,21 +475,23 @@ async function enableAudio(existing){
  audio=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true},video:false})
  await ready
  const input=context.createMediaStreamSource(audio),out=context.createMediaStreamDestination()
+ gain=context.createGain();gain.connect(out);$('volume').oninput()
+ $('testPanel').hidden=false
  const url=URL.createObjectURL(new Blob([pitchModule],{type:'text/javascript'}))
  try{
   await context.audioWorklet.addModule(url)
   shifter=new AudioWorkletNode(context,'voice-pitch',{outputChannelCount:[1]})
-  input.connect(shifter).connect(out)
+  input.connect(shifter).connect(gain)
   $('voice').hidden=false
  }catch{
-  input.connect(out)
+  input.connect(gain)
   $('plain').hidden=false
  }finally{URL.revokeObjectURL(url)}
  outputTrack=out.stream.getAudioTracks()[0]
  outputTrack.enabled=scene==='liveView'
  stream.addTrack(outputTrack)
  const meter=context.createAnalyser(),data=new Float32Array(512)
- meter.fftSize=512;input.connect(meter)
+ meter.fftSize=512;gain.connect(meter)
  function tick(){
   meter.getFloatTimeDomainData(data)
   $('level').value=Math.min(1,Math.sqrt(data.reduce((a,x)=>a+x*x,0)/512)*5)
@@ -366,6 +509,7 @@ $('mic').onclick=async()=>{
  finally{$('mic').disabled=scene!=='liveView';$('go').disabled=false}
  return
  }
+ await context.resume().catch(()=>{})
  const t=audio.getAudioTracks()[0]
  outputTrack.enabled=t.enabled=!t.enabled
  $('mic').textContent=t.enabled?'Mute mic':'Unmute mic'
@@ -387,6 +531,9 @@ $('corner').onchange=()=>{
  move(c.endsWith('r')?1280-box.w-24:24,c.startsWith('b')?696-box.w*.75:24,box.w)
 }
 function closeAll(){
+ wide(false);if(document.fullscreenElement)document.exitFullscreen().catch(()=>{})
+ stopRelay()
+ stopTest();$('cover').hidden=$('share').hidden=$('social').hidden=true
  cancelAnimationFrame(meterFrame);context?.close();context=null
  $('tools').hidden=true
  clearInterval(frame);halt(source?.srcObject);halt(cam?.srcObject);halt(audio);mix.hidden=true;$('badge').hidden=true
@@ -401,7 +548,7 @@ function peer(id){
  p.pending=[]
  p.onicecandidate=e=>{if(e.candidate)socket.emit('signal',id,{ice:e.candidate.toJSON()})}
  p.onconnectionstatechange=()=>{if(p.connectionState==='failed')note('Video connection failed. Try another network.')}
- p.ontrack=e=>{v.srcObject=e.streams[0];v.hidden=false;v.style.height=v.srcObject.getVideoTracks().length?'100%':'60px';v.controls=true;v.play().catch(()=>note('Tap play on the video.'))}
+ p.ontrack=e=>{if(v.srcObject===e.streams[0])return;v.srcObject=e.streams[0];v.hidden=false;v.style.height=v.srcObject.getVideoTracks().length?'100%':'60px';v.controls=true;v.play().catch(()=>{$('playSound').hidden=false;note('Tap Play with sound.')})}
  return p
 }
 function end(){
@@ -411,13 +558,17 @@ function end(){
  $('message').disabled=$('send').disabled=true;note('Stream ended or connection lost.')
 }
 async function connect(){
+ if(measuring)return
+ stopTest()
+ context?.resume().catch(()=>{})
+ if(code&&!relayContext){relayContext=new AudioContext();relayContext.resume().catch(()=>{})}
  if(!code&&$('visibility').value==='public'&&window.Clerk?.session&&!confirm('Go public? Anyone can watch your video and hear an enabled mic.'))return
  if(typeof window.io!=='function')return note('Live connection is still loading. Please retry or reload.')
  if(!code&&!window.Clerk?.session)return $('login').click()
  const btn=$(code?'watch':'go');btn.disabled=true
  let token
  try{token=await window.Clerk?.session?.getToken()}catch{btn.disabled=false;return note('Please sign in again.')}
- socket=io({auth:{token},reconnection:false})
+ socket=io({auth:{token},reconnection:false});attachRoom()
  socket.on('connect_error',()=>{btn.disabled=false;note('Connection failed. Check sign-in and server settings.')})
  socket.on('disconnect',()=>{if(active)end()})
  socket.on('ended',end)
@@ -441,16 +592,19 @@ async function connect(){
  for(const c of p.pending.splice(0))await p.addIceCandidate(c)
  }catch{note('Could not negotiate video. Rejoin the stream.')}
  })
- socket.on('count',n=>$('count').textContent=' · '+n+' watching')
+ socket.on('count',(n,high)=>{watchers=n;$('count').textContent=' · '+n+' watching · Peak '+(high??n)})
  socket.on('chat',(name,msg)=>{
  const row=document.createElement('p'),b=document.createElement('em')
  b.textContent=name+' ';row.append(b,msg);$('log').append(row)
  if($('log').children.length>100)$('log').firstChild.remove()
  $('log').scrollTop=$('log').scrollHeight
  })
- socket.on('connect',()=>socket.emit(code?'watch':'host',code||{title:$('title').value,visibility:$('visibility').value,category:$('category').value,thumb},r=>{
+ socket.on('connect',()=>socket.emit(code?'watch':'host',code||{title:$('title').value,visibility:$('visibility').value,category:$('category').value,relay:$('relay').checked,thumb},r=>{
  if(!r){socket.disconnect();btn.disabled=false;return note('Room unavailable, full, or sign-in required.')}
  active=true;started=Date.now()
+ $('social').hidden=false;$('heart').hidden=!code;$('newPoll').hidden=!!code
+ $('share').hidden=!!code;$('testPanel').hidden=true
+ if(!code){socket.emit('scene',scene);if($('relay').checked)runRelay()}
  if(!code){
  const timer=setInterval(()=>{
  if(!active)return clearInterval(timer)
@@ -460,7 +614,7 @@ async function connect(){
  }
  btn.hidden=true;$('stop').hidden=false;$('state').textContent='🔴 LIVE'
  $('message').disabled=$('send').disabled=!token
- if(code){socket.hostId=r.host;$('heading').textContent=r.title;note('Connecting to video…');v.onplaying=()=>note(v.srcObject?.getVideoTracks().length?'Watching live.':'Listening live · mic only.')}
+ if(code){socket.hostId=r.host;$('heading').textContent=r.title;note(r.relay?'Connected · server relay':'Connecting to video…');socket.relay=r.relay;v.onplaying=()=>note(v.srcObject?.getVideoTracks().length?'Watching live.':'Listening live · mic only.')}
  else{
  $('settings').hidden=true;$('badge').hidden=false;$('state').hidden=true;$('mic').disabled=!audio||scene!=='liveView';$('title').disabled=true;$('stop').textContent='End stream'
  $('invite').value=location.origin+'/#'+r;$('invite').hidden=$('copy').hidden=false;note('You are live. Check your stream before sharing the link.')
@@ -469,3 +623,72 @@ async function connect(){
 }
 $('go').onclick=$('watch').onclick=connect
 $('chat').onsubmit=e=>{e.preventDefault();if(active){socket.emit('chat',$('message').value);$('message').value=''}}
+
+$('playSound').onclick=async()=>{if(socket.relay)await relayContext.resume();else{v.muted=false;await v.play();}$('playSound').hidden=true}
+let relayTimer,processor,relayContext,nextTime=0,watchers=0,rendering=false,relayEpoch=0
+const relayAudio=new Set()
+function stopRelayAudio(){
+ for(const node of relayAudio)node.stop()
+ relayAudio.clear();nextTime=0
+}
+function stopRelay(){
+ clearInterval(relayTimer);stopRelayAudio()
+ if(processor){processor.disconnect();processor.onaudioprocess=null}
+ relayContext?.close();relayContext=null
+}
+function runRelay(){
+ if(source){
+ const low=document.createElement('canvas')
+ low.width=640;low.height=360
+ const pen=low.getContext('2d')
+ let busy=false
+ relayTimer=setInterval(()=>{
+ if(!active||!watchers||busy||scene!=='liveView'||!socket.io.engine.transport.writable)return
+ const epoch=relayEpoch
+ busy=true;pen.drawImage(mix,0,0,640,360)
+ low.toBlob(async blob=>{
+ try{if(blob&&active&&epoch===relayEpoch&&scene==='liveView')socket.volatile.emit('frame',await blob.arrayBuffer())}
+ finally{busy=false}
+ },'image/jpeg',.6)
+ },125)
+ }
+ if(gain){
+ processor=context.createScriptProcessor(4096,1,1)
+ gain.connect(processor);processor.connect(context.destination)
+ processor.onaudioprocess=e=>{
+ if(!active||!watchers||!outputTrack.enabled||scene!=='liveView')return
+ const samples=e.inputBuffer.getChannelData(0),stride=context.sampleRate/16000
+ const pcm=new Int16Array(Math.floor(samples.length/stride))
+ for(let i=0;i<pcm.length;i++)pcm[i]=Math.round(clamp(samples[Math.floor(i*stride)],-1,1)*32767)
+ socket.volatile.emit('sound',pcm.buffer)
+ }
+ }
+}
+function receiveRelay(){
+ socket.on('frame',async data=>{
+ if(!code||rendering||!$('cover').hidden)return
+ const epoch=relayEpoch
+ rendering=true
+ try{
+ const image=await createImageBitmap(new Blob([data],{type:'image/jpeg'}))
+ if(active&&epoch===relayEpoch&&$('cover').hidden){
+ ctx.drawImage(image,0,0,1280,720);mix.hidden=false
+ if(!mix.dataset.received){mix.dataset.received='yes';note('Watching live · server relay')}
+ }
+ image.close()
+ }finally{rendering=false}
+ })
+ socket.on('sound',data=>{
+ if(!code||!active||!$('cover').hidden||!relayContext)return
+ if(relayContext.state!=='running'){$('playSound').hidden=false;return}
+ const pcm=new Int16Array(data),buf=relayContext.createBuffer(1,pcm.length,16000)
+ const samples=buf.getChannelData(0)
+ for(let i=0;i<pcm.length;i++)samples[i]=pcm[i]/32768
+ const node=relayContext.createBufferSource();node.buffer=buf;node.connect(relayContext.destination)
+ const now=relayContext.currentTime
+ if(nextTime>now+.6)return
+ if(nextTime<now)nextTime=now+.1
+ relayAudio.add(node);node.onended=()=>relayAudio.delete(node)
+ node.start(nextTime);nextTime+=buf.duration
+ })
+}
