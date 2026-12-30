@@ -7,24 +7,48 @@ $('join').onsubmit=e=>{
  const id=$('url').value.trim().split('#').pop()
  if(/^[a-f0-9]{32}$/.test(id)){location.hash=id;location.reload()}else note('Check the invite link.')
 }
-$('login').onclick=()=>window.Clerk?.loaded?Clerk.openSignIn():note('Sign-in needs Clerk setup. See README.md.')
+function loadScript(src,key){
+ return new Promise((resolve,reject)=>{
+  const tag=document.createElement('script')
+  tag.crossOrigin='anonymous'
+  if(key)tag.dataset.clerkPublishableKey=key
+  tag.onload=resolve
+  tag.onerror=()=>reject(new Error('Clerk script failed'))
+  tag.src=src
+  document.head.append(tag)
+ })
+}
 async function setup(){
- const {key}=await (await fetch('/config')).json()
- if(!key){note('Clerk is not configured. Camera preview is available locally.');return}
- const script=document.createElement('script')
- script.crossOrigin='anonymous'
- script.dataset.clerkPublishableKey=key
- script.src='https://'+atob(key.split('_')[2]).replace(/\$$/,'')+'/npm/@clerk/clerk-js@5/dist/clerk.browser.js'
- await new Promise((ok,no)=>{script.onload=ok;script.onerror=no;document.head.append(script)})
- await Clerk.load()
+ const {key}=await (await fetch('/config',{cache:'no-store'})).json()
+ if(!key){note('Clerk is not configured. Camera preview is available locally.');return false}
+ const domain=atob(key.split('_')[2].replace(/-/g,'+').replace(/_/g,'/')).replace(/\$$/,'')
+ if(!/^[a-z0-9.-]+$/i.test(domain))throw Error('Invalid Clerk domain')
+ const base='https://'+domain+'/npm/@clerk/'
+ await loadScript(base+'ui@1/dist/ui.browser.js')
+ await loadScript(base+'clerk-js@6/dist/clerk.browser.js',key)
+ await window.Clerk.load({ui:{ClerkUI:window.__internal_ClerkUICtor}})
  const user=Clerk.user?.id
  if(user){$('login').hidden=true;Clerk.mountUserButton($('account'))}
  Clerk.addListener(x=>{if(x.user?.id!==user)location.replace('/')})
+ return true
 }
-setup().catch(()=>note('Could not load Clerk. Check your keys and domain.'))
+const authReady=setup().catch(()=>{note('Could not load sign-in. Refresh the page and try again.');return false})
+$('login').onclick=async()=>{
+ const login=$('login')
+ login.disabled=true
+ login.textContent='Loading…'
+ try{if(await authReady)await Clerk.openSignIn()
+ else note('Sign-in unavailable. Refresh the page and check Clerk setup.')}
+ catch{note('Could not open sign-in. Refresh and retry.')}
+ finally{login.disabled=false;login.textContent='Sign in'}
+}
 let thumb='',list=[],mode='Home',source,cam,audio,frame,locked=false,sharing=false
 const mix=$('mix'),ctx=mix.getContext('2d'),box={x:920,y:440,w:320}
-const followed=new Set(JSON.parse(localStorage.getItem('mtwo.follow')||'[]'))
+const followed=new Set()
+try{
+ const saved=JSON.parse(localStorage.getItem('mtwo.follow')||'[]')
+ if(Array.isArray(saved))for(const alias of saved)if(typeof alias==='string')followed.add(alias)
+}catch{/* Navigation and in-memory follows work without storage. */}
 function element(parent,tag,text,cls){
  const e=document.createElement(tag);e.className=cls||'';e.textContent=text;parent.append(e);return e
 }
@@ -44,7 +68,7 @@ function render(){
  element(row,'span','@'+r.alias)
  element(row,'button',followed.has(r.alias)?'Following':'+ Follow').onclick=()=>{
  followed.has(r.alias)?followed.delete(r.alias):followed.add(r.alias)
- localStorage.setItem('mtwo.follow',JSON.stringify([...followed]));render()}
+ try{localStorage.setItem('mtwo.follow',JSON.stringify([...followed]))}catch{note('Following changes last until you reload this page.')}render()}
  element(card,'button','Watch live','red').onclick=()=>{location.hash=r.code;location.reload()}
  }
  if(!items.length)element(root,'div',q||f!=='All'?'No matching streams right now.':'No public streams yet. Start one or join with an invite.','',).id='empty'
@@ -56,7 +80,7 @@ async function refresh(){
 }
 $('filter').onchange=$('search').oninput=render
 function browse(name){
- mode=name;$('hero').hidden=name!=='Home';$('feed').textContent=name==='Home'?'Live now':name==='Alerts'?'Following · live now':name
+ scrollTo(0,0);mode=name;$('hero').hidden=name!=='Home';$('feed').textContent=name==='Home'?'Live now':name==='Alerts'?'Following · live now':name
  $('filter').value=name==='Alerts'?'Following':'All';$('search').value='';render()
  if(name==='Explore')$('search').focus()
 }
@@ -183,6 +207,7 @@ function end(){
 }
 async function connect(){
  if(!code&&$('visibility').value==='public'&&window.Clerk?.session&&!confirm('Go public? Anyone can watch your video and hear an enabled mic.'))return
+ if(typeof window.io!=='function')return note('Live connection is still loading. Please retry or reload.')
  if(!code&&!window.Clerk?.session)return $('login').click()
  const btn=$(code?'watch':'go');btn.disabled=true
  let token
