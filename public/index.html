@@ -33,6 +33,15 @@ button,.upload,select{touch-action:manipulation;min-height:44px}footer{z-index:5
 #ask input,#pollbox button{width:100%;margin:5px 0;white-space:normal;overflow-wrap:anywhere}
 #volume{accent-color:#ff3355}#micResult{font-size:14px;color:#ffbcc6}
 #testAudio{width:100%}#social{margin-bottom:12px}#stats{display:block;font-variant-numeric:tabular-nums}
+#guestTile{position:absolute;width:30%;max-width:380px;z-index:2;border:2px solid #ff536e;border-radius:12px;overflow:hidden;background:#111}
+#guestTile[data-corner^=t]{top:7%}#guestTile[data-corner^=b]{bottom:15%}
+#guestTile[data-corner$=l]{left:3%}#guestTile[data-corner$=r]{right:3%}
+#guestImage,#localVideo{position:static;display:block;width:100%;height:auto;aspect-ratio:4/3;object-fit:contain}
+#guestName{display:block;font:bold 12px system-ui;color:white;padding:3px 6px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+#guestPanel{padding:12px;background:#101015;border-radius:14px;margin-bottom:14px}
+#guestPanel p{font-size:14px;margin:9px 0}
+#guestPanel button,#guestPanel select{margin:4px 0;max-width:100%;overflow-wrap:anywhere}
+#stageStop{position:absolute;bottom:8px;left:8px;z-index:5}
 </style>
 <header><strong><em>◉</em> Mtwo<em>Live</em></strong><nav><span hidden class="red" id="badge">LIVE</span><div id="account"></div><button id="login">Sign in</button></nav></header><p id="notice" role="status"></p>
 <div id="home">
@@ -43,7 +52,7 @@ button,.upload,select{touch-action:manipulation;min-height:44px}footer{z-index:5
 <form id="join"><input id="url" required placeholder="Paste a private invite"><button>Join</button></form>
 </div>
 <div id="room" hidden><h1 id="heading">Creator studio</h1>
-<main><section><figure id="stage"><b>M<em>2</em></b><video id="video" hidden playsinline autoplay></video><canvas hidden id="mix" width="1280" height="720"></canvas><small id="state">OFFLINE</small><div id="cover" hidden></div><button aria-label="Fullscreen" id="full">⛶</button></figure><button hidden id="playSound">Play with sound</button>
+<main><section><figure id="stage"><b>M<em>2</em></b><video id="video" hidden playsinline autoplay></video><canvas hidden id="mix" width="1280" height="720"></canvas><small id="state">OFFLINE</small><div id="guestTile" hidden><canvas id="guestImage" width="320" height="240"></canvas><span id="guestName"></span></div><button id="stageStop" hidden class="red">Stop my camera</button><div id="cover" hidden></div><button aria-label="Fullscreen" id="full">⛶</button></figure><button hidden id="playSound">Play with sound</button>
 <div id="studio"><div id="settings">
 <input id="title" maxlength="60" placeholder="Stream title">
 <div class="row"><select id="category" aria-label="Category"><option>Gaming</option><option>Chat</option><option>Creative</option></select><select id="visibility" aria-label="Visibility"><option value="private">Invite only</option><option value="public">Public</option></select>
@@ -71,9 +80,18 @@ button,.upload,select{touch-action:manipulation;min-height:44px}footer{z-index:5
 <nav><button id="mic">Enable mic</button><button id="go" class="red" disabled>Go live</button></nav></div></div>
 <nav class="row"><button id="watch" class="red" hidden>Watch stream</button><button hidden id="share">Invite viewers</button><button id="copy" hidden>Copy invite</button><button id="stop" hidden>Leave</button></nav>
 <input id="invite" readonly hidden aria-label="Invite link"></section>
-<aside><div id="social" hidden><button id="heart" class="red">♥ Send heart</button><button id="newPoll">＋ Live poll</button>
+<aside><div id="social" hidden><div id="guestPanel"><b>Guest camera</b>
+<div id="camQueue" hidden><p>Ask viewers to tap Join on camera.</p></div>
+<div id="manageCam" hidden><p id="hostGuest"></p><button id="airCam" class="red">Add to stream</button>
+<select id="cornerCam" aria-label="Guest position"><option value="tl">Top left</option><option value="tr">Top right</option><option value="bl">Bottom left</option><option value="br">Bottom right</option></select>
+<button id="removeCam">Remove guest</button></div>
+<p id="guestNote"></p><button id="hand" hidden>Join on camera</button>
+<div id="guestConsent" hidden><p id="audience"></p><p>Camera only. If you agree, the host can show your video to everyone in this room through Render. Others could record it. Keep personal details out of view.</p>
+<video id="localVideo" muted autoplay playsinline hidden></video>
+<button id="camPreview">Preview privately</button><button id="acceptCam" class="red" hidden>Allow my camera on stream</button>
+<button id="camStop">Decline / cancel</button></div></div><button id="heart" class="red">♥ Send heart</button><button id="newPoll">＋ Live poll</button>
 <div id="ask" hidden><input id="question" maxlength="100" placeholder="Ask your viewers"><input id="choiceA" maxlength="48" placeholder="Option A"><input id="choiceB" maxlength="48" placeholder="Option B"><button id="publishPoll">Start poll</button></div>
 <div id="pollbox" hidden></div></div><h3>Live chat <em id="count"></em></h3><div id="log" aria-live="polite"><p>Guests can watch. Sign in to chat.</p></div><form id="chat"><input id="message" maxlength="200" disabled placeholder="Say something…"><button disabled id="send" class="red">Send</button></form></aside></main></div>
 
 <footer id="tabs"><button id="front">Home</button><button id="explore">Explore</button><button id="start" class="red">＋ Go live</button><button id="alerts">Alerts</button><button id="profile">Profile</button></footer>
-<script async src="/socket.io/socket.io.js"></script><script type="module" src="/app.js?v=2.3.0"></script></html>
+<script async src="/socket.io/socket.io.js"></script><script type="module" src="/app.js?v=2.4.0"></script></html>
