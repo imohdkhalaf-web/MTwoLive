@@ -117,6 +117,11 @@ let drag
 function pos(e){const r=mix.getBoundingClientRect();return [(e.clientX-r.left)*1280/r.width,(e.clientY-r.top)*720/r.height]}
 function distance(){const [a,b]=points.values();return Math.hypot(a[0]-b[0],a[1]-b[1])||1}
 mix.onpointerdown=e=>{
+ if(scene!=='liveView'||textDrag)return
+ const [tx,ty]=pos(e),b=labelBox
+ if(caption&&!points.size&&tx>=b.x&&tx<=b.x+b.w&&ty>=b.y&&ty<=b.y+b.h){
+  textDrag={id:e.pointerId,x:tx-b.x,y:ty-b.y};mix.setPointerCapture(e.pointerId);return
+ }
  if(!cam||locked||points.size>=2)return
  const [x,y]=pos(e),dx=x-box.x,dy=y-box.y
  if(!points.size&&(dx<0||dy<0||dx>box.w||dy>box.w*.75))return
@@ -124,13 +129,16 @@ mix.onpointerdown=e=>{
  drag={...box,dx,dy,corner:dx>box.w-68&&dy>box.w*.75-68,d:points.size===2?distance():0}
 }
 mix.onpointermove=e=>{
+ if(textDrag?.id===e.pointerId){
+ const [x,y]=pos(e);labelBox.x=x-textDrag.x;labelBox.y=y-textDrag.y;return
+ }
  if(!points.has(e.pointerId)||!drag)return
  const p=pos(e);points.set(e.pointerId,p)
  if(points.size===2)move(drag.x,drag.y,drag.w*distance()/drag.d)
  else if(drag.corner)move(drag.x,drag.y,p[0]-drag.x)
  else move(p[0]-drag.dx,p[1]-drag.dy,drag.w)
 }
-mix.onpointerup=mix.onpointercancel=()=>{points.clear();drag=null}
+mix.onpointerup=mix.onpointercancel=()=>{textDrag=null;points.clear();drag=null}
 for(const [id,d] of [['plus',1],['minus',-1],['zero',0]])$(id).onclick=()=>{
  $('counter').checked=true;$('number').textContent=d?Math.max(0,+$('number').textContent+d):0
 }
@@ -139,13 +147,108 @@ async function player(s){
  const el=document.createElement('video');el.muted=el.playsInline=true;el.srcObject=s
  try{await el.play();return el}catch(e){halt(s);throw e}
 }
+let scene='liveView',rotation=0,facing='user',caption='',textDrag=null,started=0
+const labelBox={x:70,y:112,w:0,h:0}
+const mini=document.createElement('canvas')
+mini.width=96;mini.height=54
+const filters={Mono:'grayscale(1)',Neon:'saturate(2.6) hue-rotate(50deg)',Ice:'hue-rotate(170deg)',Sunset:'sepia(.6) saturate(1.8)',Negative:'invert(1)',Retro:'sepia(.9) contrast(1.3)'}
+function drawFeed(el,x,y,w,h,effect){
+ const name=effect?$('look').value:'Original'
+ ctx.save()
+ ctx.filter=filters[name]||'none'
+ if(name==='Pixel'){
+  mini.getContext('2d').drawImage(el,0,0,96,54)
+  ctx.imageSmoothingEnabled=false;ctx.drawImage(mini,x,y,w,h)
+ }else ctx.drawImage(el,x,y,w,h)
+ if(name==='Laser'){
+  ctx.beginPath();ctx.rect(x,y,w,h);ctx.clip()
+  ctx.shadowColor='#ff0035';ctx.shadowBlur=20
+  for(const i of [-1,1]){
+   const a=x+w*(.5+i*.105),b=y+h*.43
+   ctx.beginPath();ctx.moveTo(a,b);ctx.lineTo(x+w*(.5+i*.7),y+h*(.65+.12*Math.sin(performance.now()/500)))
+   ctx.lineWidth=w*.018;ctx.strokeStyle='#ff0035';ctx.stroke()
+   ctx.strokeStyle='white';ctx.lineWidth=w*.005;ctx.stroke()
+  }
+ }
+ ctx.restore()
+}
+function card(){
+ const g=ctx.createLinearGradient(0,0,1280,720)
+ g.addColorStop(0,'#10091c');g.addColorStop(1,scene==='soon'?'#981139':'#3932aa')
+ ctx.fillStyle=g;ctx.fillRect(0,0,1280,720)
+ ctx.save();ctx.textAlign='center';ctx.fillStyle='white'
+ ctx.font='bold 32px system-ui';ctx.fillText('◉  MtwoLive',640,225)
+ ctx.font='900 98px system-ui';ctx.fillText(scene==='soon'?'Starting Soon':'Be Right Back',640,396)
+ ctx.font='34px system-ui';ctx.fillText($('title').value||'Stay tuned',640,485,1100)
+ ctx.fillRect(440+300*(1+Math.sin(performance.now()/800))/2,548,100,7);ctx.restore()
+}
+function syncMic(){
+ if(!audio||!outputTrack)return
+ const on=scene==='liveView'&&audio.getAudioTracks()[0].enabled
+ outputTrack.enabled=on
+ $('mic').textContent=on?'Mute mic':'Unmute mic'
+}
+for(const id of ['liveView','soon','brb'])$(id).onclick=()=>{
+ scene=id
+ for(const k of ['liveView','soon','brb'])$(k).classList.toggle('red',id===k)
+ if(id!=='liveView'&&audio)audio.getAudioTracks()[0].enabled=false
+ $('mic').disabled=id!=='liveView'||(active&&!audio)
+ syncMic();paint()
+ note(id==='liveView'?'Video showing. Check your mic before speaking.':'Video covered and mic muted. Capture stays active. Tap Show video to return.')
+}
+$('rotate').onclick=()=>{rotation=(rotation+1)%4; $('rotate').textContent='Rotate · '+rotation*90+'°'}
+$('apply').onclick=()=>{caption=$('caption').value.trim()}
+$('clearText').onclick=()=>{caption=$('caption').value=''}
+function drawLabel(){
+ if(!caption)return
+ const b=labelBox,size=+$('fontSize').value
+ ctx.save();ctx.font='bold '+size+'px system-ui';ctx.textBaseline='middle'
+ b.w=Math.min(1250,ctx.measureText(caption).width+40);b.h=size+30
+ b.x=clamp(b.x,0,1280-b.w);b.y=clamp(b.y,0,720-b.h)
+ ctx.fillStyle='#090914cc';ctx.fillRect(b.x,b.y,b.w,b.h)
+ ctx.fillStyle=$('ink').value;ctx.fillText(caption,b.x+20,b.y+b.h/2,b.w-40);ctx.restore()
+}
+$('flip').onclick=async()=>{
+ const old=sharing?cam:source
+ if(!old)return note('Add a facecam first.')
+ const next=facing==='user'?'environment':'user'
+ $('flip').disabled=true
+ try{
+  const fresh=await player(await navigator.mediaDevices.getUserMedia({video:{facingMode:{exact:next}}}))
+  if(sharing)cam=fresh
+  else{fresh.srcObject.getVideoTracks()[0].onended=old.srcObject.getVideoTracks()[0].onended;source=fresh}
+  facing=next;halt(old.srcObject)
+ }catch{note('Could not switch cameras. Check that another camera is available.')}
+ finally{$('flip').disabled=false}
+}
+async function combo(screen){
+ if(screen&&!navigator.mediaDevices?.getDisplayMedia)return note('Screen capture is unavailable here. Try Camera + mic.')
+ const resuming=new AudioContext()
+ resuming.resume().catch(()=>{})
+ await preview(screen)
+ if(!stream||mix.hidden){resuming.close();return}
+ $('go').disabled=$('mic').disabled=true
+ try{
+  await enableAudio(resuming)
+  if(screen)await $('face').onclick()
+  note(screen&&!cam?'Screen and mic ready. Camera unavailable.':'Preview ready with mic on. Check what is visible before going live.')
+ }catch{note('Mic unavailable. Try Enable mic before going live.')}
+ finally{$('go').disabled=false;$('mic').disabled=scene!=='liveView';syncMic()}
+}
+$('both').onclick=()=>combo(false)
+$('allMedia').onclick=()=>combo(true)
 function paint(){
+ if(scene!=='liveView')return card()
  ctx.fillStyle='#07070b';ctx.fillRect(0,0,1280,720)
- const k=Math.min(1280/source.videoWidth,720/source.videoHeight),w=source.videoWidth*k,h=source.videoHeight*k
- if(source.readyState>=2)ctx.drawImage(source,(1280-w)/2,(720-h)/2,w,h)
+ if(source.readyState>=2){
+ const k=rotation%2?Math.min(720/source.videoWidth,1280/source.videoHeight):Math.min(1280/source.videoWidth,720/source.videoHeight)
+ const w=source.videoWidth*k,h=source.videoHeight*k
+ ctx.save();ctx.translate(640,360);ctx.rotate(rotation*Math.PI/2)
+ drawFeed(source,-w/2,-h/2,w,h,!cam);ctx.restore()
+ }
  if(cam?.readyState>=2){
  const {x,y,w}=box
- ctx.drawImage(cam,x,y,w,w*.75);ctx.strokeStyle='#ff3255';ctx.lineWidth=5;ctx.strokeRect(x,y,w,w*.75)
+ drawFeed(cam,x,y,w,w*.75,true);ctx.strokeStyle='#ff3255';ctx.lineWidth=5;ctx.strokeRect(x,y,w,w*.75)
  if(!locked){ctx.fillStyle='#ff3255';ctx.fillRect(x+w-22,y+w*.75-22,22,22)}
  }
  if($('counter').checked){
@@ -153,6 +256,7 @@ function paint(){
  ctx.font='bold 36px system-ui';ctx.fillStyle='#13131eed';ctx.fillRect(26,620,ctx.measureText(t).width+48,72)
  ctx.fillStyle='white';ctx.fillText(t,50,668)
  }
+ drawLabel()
 }
 $('face').onclick=async()=>{
  if(cam){halt(cam.srcObject);cam=null;$('face').textContent='Add facecam';return}
@@ -183,7 +287,11 @@ class Pitch extends AudioWorkletProcessor{
   this.pos=this.phase=0
   this.span=Math.round(sampleRate*.055)
   this.speed=1
-  this.port.onmessage=e=>this.speed=2**(e.data/12)
+  this.delay=new Float32Array(Math.round(sampleRate*.26))
+  this.port.onmessage=e=>{
+   if(typeof e.data==='number')this.speed=2**(e.data/12)
+   else{this.robot=e.data.robot;this.echo=e.data.echo;if(!this.echo)this.delay.fill(0)}
+  }
  }
  read(phase){
   const i=this.pos-8-phase*this.span,n=Math.floor(i),f=i-n
@@ -196,6 +304,11 @@ class Pitch extends AudioWorkletProcessor{
    this.buf[this.pos&16383]=v
    const a=this.phase,b=(a+.5)%1,w=.5-.5*Math.cos(2*Math.PI*a)
    y[i]=this.speed===1?v:this.read(a)*w+this.read(b)*(1-w)
+   if(this.robot)y[i]*=.15+.85*Math.sin(2*Math.PI*72*this.pos/sampleRate)
+   if(this.echo){
+    const d=this.pos%this.delay.length
+    y[i]=y[i]*.73+this.delay[d]*.45;this.delay[d]=y[i]
+   }
    this.phase=(a+(1-this.speed)/this.span+1)%1
    this.pos++
   }
@@ -208,9 +321,14 @@ $('pitch').oninput=()=>{
  $('tone').textContent=n===0?'Natural':(n>0?'High +':'Low ')+n
  shifter?.port.postMessage(n)
 }
-$('natural').onclick=()=>{$('pitch').value=0;$('pitch').oninput()}
-async function enableAudio(){
- context=new AudioContext()
+$('natural').onclick=()=>{effect('robot',false);effect('echo',false);$('pitch').value=0;$('pitch').oninput()}
+const effects={robot:false,echo:false}
+function effect(id,on){
+ effects[id]=on;$(id).setAttribute('aria-pressed',String(on));shifter?.port.postMessage(effects)
+}
+for(const id of Object.keys(effects))$(id).onclick=()=>effect(id,!effects[id])
+async function enableAudio(existing){
+ context=existing||new AudioContext()
  const ready=context.resume()
  try{
  audio=await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:true,noiseSuppression:true},video:false})
@@ -227,6 +345,7 @@ async function enableAudio(){
   $('plain').hidden=false
  }finally{URL.revokeObjectURL(url)}
  outputTrack=out.stream.getAudioTracks()[0]
+ outputTrack.enabled=scene==='liveView'
  stream.addTrack(outputTrack)
  const meter=context.createAnalyser(),data=new Float32Array(512)
  meter.fftSize=512;input.connect(meter)
@@ -235,15 +354,16 @@ async function enableAudio(){
   $('level').value=Math.min(1,Math.sqrt(data.reduce((a,x)=>a+x*x,0)/512)*5)
   meterFrame=requestAnimationFrame(tick)
  }
- tick();$('meter').hidden=false;$('mic').textContent='Mute mic'
+ tick();$('meter').hidden=false;if(scene!=='liveView')audio.getAudioTracks()[0].enabled=false;syncMic()
  audio.getAudioTracks()[0].onended=()=>{outputTrack.enabled=false;note('Mic disconnected. Restart preview to reconnect.')}
  }catch(e){halt(audio);audio=null;context.close();context=null;throw e}
 }
 $('mic').onclick=async()=>{
+ if(scene!=='liveView')return
  if(!audio){
  $('mic').disabled=$('go').disabled=true
  try{await enableAudio()}catch{note('Allow microphone access and try again.')}
- finally{$('mic').disabled=$('go').disabled=false}
+ finally{$('mic').disabled=scene!=='liveView';$('go').disabled=false}
  return
  }
  const t=audio.getAudioTracks()[0]
@@ -255,7 +375,7 @@ $('only').onclick=async()=>{
  stream=new MediaStream()
  try{
  await enableAudio()
- $('state').textContent='MIC ONLY · PREVIEW'
+ $('visual').hidden=true;$('state').textContent='MIC ONLY · PREVIEW'
  $('tools').hidden=false;$('faceTools').hidden=true
  $('counter').closest('.row').hidden=$('number').closest('.row').hidden=true
  $('go').disabled=false;$('stop').textContent='Stop preview'
@@ -330,11 +450,19 @@ async function connect(){
  })
  socket.on('connect',()=>socket.emit(code?'watch':'host',code||{title:$('title').value,visibility:$('visibility').value,category:$('category').value,thumb},r=>{
  if(!r){socket.disconnect();btn.disabled=false;return note('Room unavailable, full, or sign-in required.')}
- active=true;btn.hidden=true;$('stop').hidden=false;$('state').textContent='🔴 LIVE'
+ active=true;started=Date.now()
+ if(!code){
+ const timer=setInterval(()=>{
+ if(!active)return clearInterval(timer)
+ const seconds=Math.floor((Date.now()-started)/1000)
+ $('stats').textContent='LIVE · '+Math.floor(seconds/60)+':'+String(seconds%60).padStart(2,'0')+' · '+($('count').textContent.replace(' · ','')||'0 watching')
+ },500)
+ }
+ btn.hidden=true;$('stop').hidden=false;$('state').textContent='🔴 LIVE'
  $('message').disabled=$('send').disabled=!token
  if(code){socket.hostId=r.host;$('heading').textContent=r.title;note('Connecting to video…');v.onplaying=()=>note(v.srcObject?.getVideoTracks().length?'Watching live.':'Listening live · mic only.')}
  else{
- $('settings').hidden=true;$('badge').hidden=false;$('state').hidden=true;$('mic').disabled=!audio;$('title').disabled=true;$('stop').textContent='End stream'
+ $('settings').hidden=true;$('badge').hidden=false;$('state').hidden=true;$('mic').disabled=!audio||scene!=='liveView';$('title').disabled=true;$('stop').textContent='End stream'
  $('invite').value=location.origin+'/#'+r;$('invite').hidden=$('copy').hidden=false;note('You are live. Check your stream before sharing the link.')
  }
  }))
