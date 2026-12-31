@@ -107,14 +107,14 @@ $('file').onchange=async()=>{
 const clamp=(v,l,h)=>Math.max(l,Math.min(h,v))
 function move(x,y,w){
  if(locked)return
- box.w=clamp(w,120,720);box.x=clamp(x,0,1280-box.w);box.y=clamp(y,0,720-box.w*.75);$('size').value=box.w
+ box.w=clamp(w,120,720);box.x=clamp(x,0,W()-box.w);box.y=clamp(y,0,H()-box.w*.75);$('size').value=box.w
 }
 $('size').oninput=e=>move(box.x,box.y,+e.target.value)
-$('reset').onclick=()=>move(920,440,320)
+$('reset').onclick=()=>move(W()-360,H()-280,320)
 $('lock').onclick=()=>{locked=!locked;$('lock').textContent=locked?'Unlock':'Lock';$('corner').disabled=$('size').disabled=$('reset').disabled=locked}
 const points=new Map()
 let drag
-function pos(e){const r=mix.getBoundingClientRect();return [(e.clientX-r.left)*1280/r.width,(e.clientY-r.top)*720/r.height]}
+function pos(e){const r=mix.getBoundingClientRect();return [(e.clientX-r.left)*W()/r.width,(e.clientY-r.top)*H()/r.height]}
 function distance(){const [a,b]=points.values();return Math.hypot(a[0]-b[0],a[1]-b[1])||1}
 mix.onpointerdown=e=>{
  if(scene!=='liveView'||textDrag)return
@@ -174,14 +174,15 @@ function drawFeed(el,x,y,w,h,effect){
  ctx.restore()
 }
 function card(){
+ ctx.save();ctx.scale(W()/1280,H()/720)
  const g=ctx.createLinearGradient(0,0,1280,720)
  g.addColorStop(0,'#10091c');g.addColorStop(1,scene==='soon'?'#981139':'#3932aa')
- ctx.fillStyle=g;ctx.fillRect(0,0,1280,720)
+ ctx.fillStyle=g;ctx.fillRect(0,0,1280,720);ctx.restore();if(background){backdrop();ctx.fillStyle='#0909168c';ctx.fillRect(0,0,W(),H())}
  ctx.save();ctx.textAlign='center';ctx.fillStyle='white'
- ctx.font='bold 32px system-ui';ctx.fillText('◉  MtwoLive',640,225)
- ctx.font='900 98px system-ui';ctx.fillText(cards[scene],640,396)
- ctx.font='34px system-ui';ctx.fillText($('title').value||'Stay tuned',640,485,1100)
- ctx.fillRect(440+300*(1+Math.sin(performance.now()/800))/2,548,100,7);ctx.restore()
+ ctx.font='bold 32px system-ui';ctx.fillText('◉  MtwoLive',W()/2,H()*.31)
+ ctx.font='900 98px system-ui';ctx.fillText(cards[scene],W()/2,H()*.55,W()*.9)
+ ctx.font='34px system-ui';ctx.fillText($('title').value||'Stay tuned',W()/2,H()*.68,W()*.88)
+ ctx.fillRect(W()/2-200+300*(1+Math.sin(performance.now()/800))/2,H()*.76,100,7);ctx.restore()
 }
 function syncMic(){
  if(!audio||!outputTrack)return
@@ -194,7 +195,7 @@ for(const id of ['liveView','soon','brb','afk'])$(id).onclick=()=>{
  for(const k of Object.keys(cards))$(k).classList.toggle('red',id===k)
  if(id!=='liveView'&&audio)audio.getAudioTracks()[0].enabled=false
  $('mic').disabled=id!=='liveView'||(active&&!audio)
- syncMic();if(source)paint();showCard(id);if(active)socket.emit('scene',id)
+ syncMic();paint();showCard(id);if(active)socket.emit('scene',id)
  note(id==='liveView'?'Video showing. Check your mic before speaking.':'Video covered and mic muted. Capture stays active. Tap Resume to return.')
 }
 $('rotate').onclick=()=>{rotation=(rotation+1)%4; $('rotate').textContent='Rotate · '+rotation*90+'°'}
@@ -204,8 +205,8 @@ function drawLabel(){
  if(!caption)return
  const b=labelBox,size=+$('fontSize').value
  ctx.save();ctx.font='bold '+size+'px system-ui';ctx.textBaseline='middle'
- b.w=Math.min(1250,ctx.measureText(caption).width+40);b.h=size+30
- b.x=clamp(b.x,0,1280-b.w);b.y=clamp(b.y,0,720-b.h)
+ b.w=Math.min(W()-30,ctx.measureText(caption).width+40);b.h=size+30
+ b.x=clamp(b.x,0,W()-b.w);b.y=clamp(b.y,0,H()-b.h)
  ctx.fillStyle='#090914cc';ctx.fillRect(b.x,b.y,b.w,b.h)
  ctx.fillStyle=$('ink').value;ctx.fillText(caption,b.x+20,b.y+b.h/2,b.w-40);ctx.restore()
 }
@@ -215,13 +216,14 @@ function showCard(id){
  blocked=id!=='liveView';$('guestPanel').hidden=blocked;updateHand()
  relayEpoch++;stopRelayAudio();if(code&&id!=='liveView')mix.hidden=true
  $('cover').textContent=cards[id]||''
- $('cover').hidden=id==='liveView'||(!code&&!!source)
+ $('cover').hidden=id==='liveView'||!code
 }
 function attachRoom(){
  setupGuests()
  receiveRelay()
- socket.on('scene',id=>{if(code)showCard(id)})
+ socket.on('scene',id=>{if(code){showCard(id);if(id!=='liveView'&&!socket.relay)setTimeout(()=>{if(v.videoWidth&&blocked)$('cover').hidden=true},900)}})
  socket.on('heart',()=>{
+ hearts++
  const h=element($('stage'),'span','♥','love')
  h.style.left=(50+Math.random()*42)+'%';setTimeout(()=>h.remove(),1700)
  })
@@ -378,28 +380,6 @@ async function combo(screen){
 }
 $('both').onclick=()=>combo(false)
 $('allMedia').onclick=()=>combo(true)
-function paint(){
- if(scene!=='liveView')return card()
- ctx.fillStyle='#07070b';ctx.fillRect(0,0,1280,720)
- if(source?.readyState>=2){
- const k=rotation%2?Math.min(720/source.videoWidth,1280/source.videoHeight):Math.min(1280/source.videoWidth,720/source.videoHeight)
- const w=source.videoWidth*k,h=source.videoHeight*k
- ctx.save();ctx.translate(640,360);ctx.rotate(rotation*Math.PI/2)
- drawFeed(source,-w/2,-h/2,w,h,!cam);ctx.restore()
- }
- if(cam?.readyState>=2){
- const {x,y,w}=box
- drawFeed(cam,x,y,w,w*.75,true);ctx.strokeStyle='#ff3255';ctx.lineWidth=5;ctx.strokeRect(x,y,w,w*.75);border(x,y,w,w*.75)
- if(!locked){ctx.fillStyle='#ff3255';ctx.fillRect(x+w-22,y+w*.75-22,22,22)}
- }
- if(!cam)border(0,0,1280,720)
- if($('counter').checked){
- const t=($('label').value||'Count')+'   '+$('number').textContent
- ctx.font='bold 36px system-ui';ctx.fillStyle='#13131eed';ctx.fillRect(26,620,ctx.measureText(t).width+48,72)
- ctx.fillStyle='white';ctx.fillText(t,50,668)
- }
- drawLabel()
-}
 $('face').onclick=async()=>{
  if(cam){halt(cam.srcObject);cam=null;$('face').textContent='Add facecam';return}
  $('face').disabled=true
@@ -408,12 +388,12 @@ $('face').onclick=async()=>{
  finally{$('face').disabled=false}
 }
 async function preview(display){
- $('sources').hidden=true
+ orient($('format').value==='Portrait');$('sources').hidden=true
  try{
  sharing=display
  source=await player(await (display?navigator.mediaDevices.getDisplayMedia({video:true,audio:false}):navigator.mediaDevices.getUserMedia({video:true})))
  if(!display)$('camera').value=facing=source.srcObject.getVideoTracks()[0].getSettings().facingMode||'user'
- source.srcObject.getVideoTracks()[0].onended=()=>{closeAll();location.href='/'}
+ source.srcObject.getVideoTracks()[0].onended=finish
  mix.hidden=false;paint();frame=setInterval(paint,40);stream=mix.captureStream(25)
  $('state').textContent='PREVIEW';$('tools').hidden=false;$('faceTools').hidden=!display;$('go').disabled=false
  $('stop').textContent='Stop preview';note('Preview only. Enable your microphone before going live if you want audio.')
@@ -517,10 +497,11 @@ $('mic').onclick=async()=>{
  $('mic').textContent=t.enabled?'Mute mic':'Unmute mic'
 }
 $('only').onclick=async()=>{
- $('sources').hidden=true
+ orient($('format').value==='Portrait');$('sources').hidden=true
  stream=new MediaStream()
  try{
  await enableAudio()
+ mix.hidden=false;paint();frame=setInterval(paint,40);stream.addTrack(mix.captureStream(25).getVideoTracks()[0])
  $('visual').hidden=true;$('state').textContent='MIC ONLY · PREVIEW'
  $('tools').hidden=false;$('faceTools').hidden=true
  $('counter').closest('.row').hidden=$('number').closest('.row').hidden=true
@@ -530,10 +511,18 @@ $('only').onclick=async()=>{
 }
 $('corner').onchange=()=>{
  const c=$('corner').value
- move(c.endsWith('r')?1280-box.w-24:24,c.startsWith('b')?696-box.w*.75:24,box.w)
+ move(c.endsWith('r')?W()-box.w-24:24,c.startsWith('b')?H()-24-box.w*.75:24,box.w)
 }
 function closeAll(){
- renderGuest(null)
+ clearInterval(countdown)
+ if(recorder?.state==='recording')recorder.stop()
+ release();mine=null;$('recFlag').hidden=true
+ for(const key of pendingAudio.keys())silence(key)
+ for(const p of pictures.values())p.bmp.close()
+ pictures.clear()
+ studioAudio?.close();studioAudio=null
+ 
+ guestUI()
  wide(false);if(document.fullscreenElement)document.exitFullscreen().catch(()=>{})
  stopRelay()
  stopTest();$('cover').hidden=$('share').hidden=$('social').hidden=true
@@ -562,6 +551,7 @@ function end(){
 }
 async function connect(){
  if(measuring)return
+ unlock()
  stopTest()
  context?.resume().catch(()=>{})
  if(code&&!relayContext){relayContext=new AudioContext();relayContext.resume().catch(()=>{})}
@@ -571,9 +561,11 @@ async function connect(){
  const btn=$(code?'watch':'go');btn.disabled=true
  let token
  try{token=await window.Clerk?.session?.getToken()}catch{btn.disabled=false;return note('Please sign in again.')}
- socket=io({auth:{token},reconnection:false});attachRoom()
+ let device=crypto.randomUUID()
+ try{device=localStorage.getItem('mtwo.device')||device;localStorage.setItem('mtwo.device',device)}catch{}
+ socket=io({auth:{token,device},reconnection:false});attachRoom()
  socket.on('connect_error',()=>{btn.disabled=false;note('Connection failed. Check sign-in and server settings.')})
- socket.on('disconnect',()=>{if(active)end()})
+ socket.on('disconnect',()=>{if(active){if(code)end();else finish()}})
  socket.on('ended',end)
  socket.on('viewer',async id=>{
  const p=peer(id);stream.getTracks().forEach(t=>p.addTrack(t,stream))
@@ -595,25 +587,26 @@ async function connect(){
  for(const c of p.pending.splice(0))await p.addIceCandidate(c)
  }catch{note('Could not negotiate video. Rejoin the stream.')}
  })
- socket.on('count',(n,high)=>{watchers=n;$('count').textContent=' · '+n+' watching · Peak '+(high??n)})
- socket.on('chat',(name,msg)=>{
+ socket.on('count',(n,high)=>{if(!code&&n>watchers&&(n===+$('goal').value||n===5))celebrate();peakCount=Math.max(peakCount,n);watchers=n;$('count').textContent=' · '+n+' watching · Peak '+(high??n)})
+ socket.on('chat',(name,msg,id,from)=>{
+ chats++;bubbles.set(from,{msg,until:performance.now()+4300})
  const row=document.createElement('p'),b=document.createElement('em')
- b.textContent=name+' ';row.append(b,msg);$('log').append(row)
+ b.textContent=name+' ';row.append(b,msg);if(!code||moderator)action(row,'Pin',()=>socket.emit('pin',id));$('log').append(row)
  if($('log').children.length>100)$('log').firstChild.remove()
  $('log').scrollTop=$('log').scrollHeight
  })
- socket.on('connect',()=>socket.emit(code?'watch':'host',code||{title:$('title').value,visibility:$('visibility').value,category:$('category').value,relay:$('relay').checked,thumb},r=>{
+ socket.on('connect',()=>socket.emit(code?'watch':'host',code||{title:$('title').value,visibility:$('visibility').value,vertical:W()<H(),category:$('category').value,relay:$('relay').checked,thumb},r=>{
  if(!r){socket.disconnect();btn.disabled=false;return note('Room unavailable, full, or sign-in required.')}
  active=true;started=Date.now()
  $('guestPanel').hidden=blocked
  if(code){
  $('audience').textContent=(r.public?'Public stream. Anyone can watch.':'Invite-only stream. Anyone with the link can watch.')+' You are '+r.label+'.'
- $('hand').textContent='Join on camera'
+ orient(!!r.vertical)
  }
- renderGuest(null)
+ guestUI()
  $('social').hidden=false;$('heart').hidden=!code;$('newPoll').hidden=!!code
  $('share').hidden=!!code;$('testPanel').hidden=true
- if(!code){socket.emit('scene',scene);if($('relay').checked)runRelay()}
+ if(!code){$('record').hidden=false;$('delay').hidden=true;socket.emit('scene',scene);if($('relay').checked)runRelay()}
  if(!code){
  const timer=setInterval(()=>{
  if(!active)return clearInterval(timer)
@@ -646,17 +639,17 @@ function stopRelay(){
  relayContext?.close();relayContext=null
 }
 function runRelay(){
- if(source){
+ if(stream.getVideoTracks().length){
  const low=document.createElement('canvas')
- low.width=640;low.height=360
+ low.width=W()/2;low.height=H()/2
  const pen=low.getContext('2d')
  let busy=false
  relayTimer=setInterval(()=>{
- if(!active||!watchers||busy||scene!=='liveView'||!socket.io.engine.transport.writable)return
+ if(!active||!watchers||busy||!socket.io.engine.transport.writable)return
  const epoch=relayEpoch
- busy=true;pen.drawImage(mix,0,0,640,360)
+ busy=true;pen.drawImage(mix,0,0,low.width,low.height)
  low.toBlob(async blob=>{
- try{if(blob&&active&&epoch===relayEpoch&&scene==='liveView')socket.volatile.emit('frame',await blob.arrayBuffer())}
+ try{if(blob&&active&&epoch===relayEpoch)socket.volatile.emit('frame',await blob.arrayBuffer())}
  finally{busy=false}
  },'image/jpeg',.6)
  },125)
@@ -675,13 +668,14 @@ function runRelay(){
 }
 function receiveRelay(){
  socket.on('frame',async data=>{
- if(!code||rendering||!$('cover').hidden)return
+ if(!code||rendering)return
  const epoch=relayEpoch
  rendering=true
  try{
  const image=await createImageBitmap(new Blob([data],{type:'image/jpeg'}))
- if(active&&epoch===relayEpoch&&$('cover').hidden){
- ctx.drawImage(image,0,0,1280,720);mix.hidden=false
+ if(active&&epoch===relayEpoch){
+ $('cover').hidden=true;
+ ctx.drawImage(image,0,0,W(),H());mix.hidden=false
  if(!mix.dataset.received){mix.dataset.received='yes';note('Watching live · server relay')}
  }
  image.close()
@@ -702,115 +696,455 @@ function receiveRelay(){
  })
 }
 
-// Guest previews stay on this device. The server must confirm both approvals.
-let guest=null,localCam=null,camInterval,staleTimer,raised=false,decoding=false,opening=false,blocked=false
-const tile=$('guestTile'),localVideo=$('localVideo')
-function releaseCamera(){
- clearInterval(camInterval);camInterval=null
- halt(localCam);localCam=null;localVideo.srcObject=null;localVideo.hidden=true
+let blocked=false,raised=false,moderator=false,people=[],seats=[],mine,media,micPipe,voiceFX,camTimer,muted=false,joinSerial=0
+let studioAudio,recordBus,recorder,hearts=0,chats=0,guestTotal=0,peakCount=0
+const pictures=new Map(),speech=new Map(),pendingAudio=new Map(),bubbles=new Map(),talk=new Map()
+const localVideo=$('localVideo')
+function unlock(){
+ if(!studioAudio||studioAudio.state==='closed'){
+  studioAudio=new AudioContext()
+  recordBus=studioAudio.createMediaStreamDestination()
+ }
+ studioAudio.resume().catch(()=>{})
 }
-function exitGuest(){
- if(guest&&(guest.mine||!code))socket?.emit('endCam',guest.key)
- renderGuest(null)
+function micState(){
+ const t=media?.getAudioTracks()[0]
+ if(!t)return
+ t.enabled=!muted&&!mine?.muted
+ $('gMute').disabled=!!mine?.muted
+ $('gMute').textContent=mine?.muted?'Muted by host':t.enabled?'Mute my mic':'Unmute my mic'
+}
+$('gMute').onclick=()=>{muted=!muted;micState()}
+function release(){
+ joinSerial++;clearInterval(camTimer);camTimer=null
+ halt(media);media=null;localVideo.srcObject=null;localVideo.hidden=true
+ if(micPipe){micPipe.onaudioprocess=null;micPipe.disconnect();micPipe=null}
+ voiceFX?.disconnect();voiceFX=null
+ $('myAudio').hidden=true;$('guestMode').disabled=false;$('camPreview').disabled=false
+ $('gLevel').value=0;$('gVoice').value='Natural';muted=false
+}
+function seatAction(g,action,val){socket.emit('seat',g.id,g.key,action,val)}
+function leaveSeat(){
+ if(mine)seatAction(mine,'leave')
+ release();mine=null;guestUI()
 }
 function updateHand(){
- $('hand').hidden=!code||!!guest?.mine||blocked
- $('hand').textContent=raised?'Cancel request':'Join on camera'
- $('hand').setAttribute('aria-pressed',String(raised))
- if(code&&!guest?.mine)$('guestNote').textContent=raised?'Waiting for an invitation. Camera off.':'Raise your hand to request a guest spot. Camera stays off.'
+ $('hand').hidden=!code||!!mine||blocked
+ $('hand').textContent=raised?'Cancel request':'Request to join'
 }
-function renderGuest(next){
- if(guest?.key!==next?.key||!next){
-  releaseCamera();tile.hidden=true;clearTimeout(staleTimer)
- }
- guest=next
- const mine=!!next?.mine,live=next?.phase==='live'
- $('stageStop').hidden=!mine||!live
- $('manageCam').hidden=!!code||!next
- $('camQueue').hidden=!!code||!!next||blocked
- $('airCam').hidden=next?.phase!=='ready'
- $('cornerCam').hidden=!live
- $('guestConsent').hidden=!mine
- $('camPreview').hidden=!!localCam||live
- $('acceptCam').hidden=!localCam||next?.phase!=='invited'
- $('camStop').textContent=live?'Stop sharing camera':'Decline / cancel'
- $('camStop').className=live?'red':''
+function guestUI(){
  updateHand()
- if(!next)return
- tile.dataset.corner=next.corner
- $('guestName').textContent=next.name
- if(!code){
-  $('cornerCam').value=next.corner
-  $('hostGuest').textContent=next.name+({invited:' · waiting for consent',ready:' · ready to go live',live:' · on camera'}[next.phase])
- }
- if(mine){
-  $('guestNote').textContent=live?'● LIVE · Everyone watching can see you.':next.phase==='ready'?'Approved. Waiting for the host to put you on screen.':'The host invited you. Preview privately before deciding.'
-  if(live&&!camInterval)sendCamera(next.key)
- }
+ const live=mine?.phase==='live'
+ $('stageStop').hidden=!live
+ $('guestConsent').hidden=!mine
+ $('camPreview').hidden=!!media
+ $('acceptCam').hidden=!media||mine?.phase!=='invited'
+ $('camStop').textContent=live?'Leave guest spot':'Decline / cancel'
+ $('guestNote').textContent=code?(live?'● ON AIR · '+mine.mode:mine?.phase==='ready'?'Waiting for host approval':mine?'Choose what to share.':raised?'Request sent. Mic and camera off.':'Request a spot to talk or show your camera.'):'Guest spots · '+seats.length+' / 4'
+ if(mine?.muted)muted=true
+ micState()
 }
+$('stageStop').onclick=$('camStop').onclick=leaveSeat
 $('hand').onclick=()=>socket.emit('hand',!raised)
-$('stageStop').onclick=$('camStop').onclick=$('removeCam').onclick=exitGuest
-$('airCam').onclick=()=>{if(guest)socket.emit('airCam',guest.key)}
-$('cornerCam').onchange=()=>{if(guest)socket.emit('cornerCam',guest.key,$('cornerCam').value)}
+function setVoice(){
+ const name=$('gVoice').value
+ voiceFX?.port.postMessage({robot:name==='Robot',echo:name==='Echo'})
+ voiceFX?.port.postMessage(name==='High'?6:name==='Low'?-6:0)
+}
+$('gVoice').onchange=setVoice
 $('camPreview').onclick=async()=>{
- if(opening||!guest?.mine||guest.phase!=='invited')return
- opening=true;$('camPreview').disabled=true
- const key=guest.key
+ if(mine?.phase!=='invited'||media)return
+ unlock()
+ const mode=$('guestMode').value,seq=++joinSerial
+ $('camPreview').disabled=$('guestMode').disabled=true
  try{
- const media=await navigator.mediaDevices.getUserMedia({video:{facingMode:'user',width:{ideal:480}},audio:false})
- if(key!==guest?.key||!active||document.hidden){halt(media);return}
- localCam=media;localVideo.srcObject=media;localVideo.hidden=false
- media.getVideoTracks()[0].onended=()=>{if(guest?.key===key)exitGuest()}
- await localVideo.play()
- if(key===guest?.key)renderGuest(guest)
- }catch{
- if(key===guest?.key){releaseCamera();renderGuest(guest);$('guestNote').textContent='Preview unavailable. Allow camera access and try again.'}
- }finally{opening=false;$('camPreview').disabled=false}
+ const local=await navigator.mediaDevices.getUserMedia({video:mode==='mic'?false:{width:{ideal:480},facingMode:'user'},audio:mode==='cam'?false:{echoCancellation:true,noiseSuppression:true,autoGainControl:true}})
+ if(seq!==joinSerial||document.hidden){halt(local);if(seq===joinSerial)leaveSeat();return}
+ media=local
+ for(const t of media.getTracks())t.onended=()=>{if(seq===joinSerial)leaveSeat()}
+ if(mode!=='mic'){localVideo.srcObject=local;localVideo.hidden=false;await localVideo.play()}
+ if(seq!==joinSerial)return
+ if(mode!=='cam'){
+ const input=studioAudio.createMediaStreamSource(local)
+ const url=URL.createObjectURL(new Blob([pitchModule],{type:'text/javascript'}))
+ try{
+ if(!studioAudio.guestModule){await studioAudio.audioWorklet.addModule(url);studioAudio.guestModule=true}
+ if(seq!==joinSerial)return
+ voiceFX=new AudioWorkletNode(studioAudio,'voice-pitch',{outputChannelCount:[1]});input.connect(voiceFX);$('gVoice').disabled=false
+ }catch{$('gVoice').disabled=true}finally{URL.revokeObjectURL(url)}
+ if(seq!==joinSerial)return
+ const pipe=studioAudio.createScriptProcessor(4096,1,1)
+ micPipe=pipe
+ ;(voiceFX||input).connect(pipe);pipe.connect(studioAudio.destination)
+ pipe.onaudioprocess=e=>{
+ if(seq!==joinSerial)return
+ const samples=e.inputBuffer.getChannelData(0),stride=studioAudio.sampleRate/16000
+ const pcm=new Int16Array(Math.floor(samples.length/stride));let sum=0
+ for(let i=0;i<pcm.length;i++){const x=samples[Math.floor(i*stride)];pcm[i]=clamp(x,-1,1)*32767;sum+=x*x}
+ $('gLevel').value=Math.min(1,Math.sqrt(sum/pcm.length)*6)
+ if(mine?.phase==='live'&&!muted&&!mine.muted&&active&&!document.hidden)socket.volatile.emit('guestSound',mine.key,pcm.buffer)
+ }
+ $('myAudio').hidden=false
+ }
+ guestUI()
+ }catch{if(seq===joinSerial){release();guestUI();$('guestNote').textContent='Check permissions or try a different mode.'}}
 }
 $('acceptCam').onclick=()=>{
- if(localCam&&localVideo.videoWidth&&guest?.mine&&guest.phase==='invited')socket.emit('readyCam',guest.key)
+ if(media&&mine?.phase==='invited')socket.emit('readyCam',mine.key,$('guestMode').value)
 }
-function sendCamera(key){
- if(!localCam)return exitGuest()
- const c=document.createElement('canvas'),pen=c.getContext('2d')
- c.width=320;c.height=240
+function sendCamera(){
+ const c=document.createElement('canvas');c.width=320;c.height=240
+ const pen=c.getContext('2d'),seq=joinSerial
  let busy=false
- function draw(){
- if(busy||!localCam||localVideo.readyState<2||!socket.connected||!socket.io.engine.transport.writable)return
+ camTimer=setInterval(()=>{
+ if(busy||localVideo.readyState<2||document.hidden||!socket.connected)return
  const w=localVideo.videoWidth,h=localVideo.videoHeight,k=Math.min(320/w,240/h)
- pen.fillStyle='#08090d';pen.fillRect(0,0,320,240)
- pen.drawImage(localVideo,(320-w*k)/2,(240-h*k)/2,w*k,h*k)
- $('guestImage').getContext('2d').drawImage(c,0,0);tile.hidden=false
+ pen.fillStyle='#0d0e13';pen.fillRect(0,0,320,240);pen.drawImage(localVideo,(320-w*k)/2,(240-h*k)/2,w*k,h*k)
  busy=true
- c.toBlob(async blob=>{
+ c.toBlob(async b=>{
  try{
- const bytes=await blob?.arrayBuffer()
- if(bytes&&key===guest?.key&&guest.phase==='live'&&localCam&&active&&!document.hidden)socket.volatile.emit('guestFrame',key,bytes)
+ const data=await b?.arrayBuffer()
+ if(data&&seq===joinSerial&&!document.hidden&&mine?.phase==='live')socket.volatile.emit('guestFrame',mine.key,data)
  }finally{busy=false}
- },'image/jpeg',.64)
- }
- camInterval=setInterval(draw,140);draw()
+ },'image/jpeg',.60)
+ },155)
 }
+function action(parent,label,fn){
+ const el=element(parent,'button',label);el.onclick=fn;return el
+}
+function roster(){
+ const panel=$('people');panel.replaceChildren()
+ if(code&&!moderator)return
+ for(const p of people){
+ const row=element(panel,'div','','person')
+ element(row,'b',p.name+(p.mod?' · MOD':''));element(row,'br','')
+ if(!code&&p.asked)action(row,'Invite',()=>socket.emit('inviteCam',p.id)).disabled=seats.length>=4
+ if(code&&(p.mod||p.id===socket.id))continue
+ for(const a of (!code&&p.signed?['mod','kick','ban']:['kick','ban']))action(row,a==='mod'?(p.mod?'Remove mod':'Make mod'):a,()=>{
+ if(confirm(a+' · '+p.name+'?'))socket.emit('manage',p.id,a)})
+ }
+}
+function listSeats(){
+ $('seats').replaceChildren()
+ for(const g of seats){
+ const row=element($('seats'),'div','','person');row.dataset.key=g.key
+ element(row,'b',g.name+' · '+(g.mode||'invited')+(g.muted?' · muted':''));element(row,'br','')
+ if(code&&!moderator)continue
+ if(!code&&g.phase==='ready')action(row,'Add to stream',()=>seatAction(g,'air')).className='red'
+ if(g.phase==='live'&&g.mode!=='cam'){
+ action(row,g.muted?'Allow mic':'Mute',()=>seatAction(g,'mute',!g.muted))
+ if(!code){
+ const slider=element(row,'input','');slider.type='range';slider.max=200;slider.value=g.volume;slider.setAttribute('aria-label','Guest volume')
+ element(row,'span',g.volume+'%');slider.onchange=()=>seatAction(g,'volume',+slider.value)
+ }}
+ action(row,'Remove',()=>seatAction(g,'leave'))
+ }
+ roster()
+ const f=$('focus'),before=f.value
+ f.replaceChildren(new Option('Host','host'))
+ for(const g of liveGuests())f.add(new Option(g.name,g.key))
+ f.value=before;if(!f.value)f.value='host'
+ setSliders()
+}
+const liveGuests=()=>seats.filter(g=>g.phase==='live')
+function silence(key){
+ for(const n of pendingAudio.get(key)||[])try{n.stop()}catch{}
+ pendingAudio.delete(key);speech.delete(key);talk.delete(key)
+}
+function hear(key,data){
+ const g=seats.find(g=>g.key===key)
+ if(!g||g.muted||blocked||!studioAudio)return
+ const ac=studioAudio,pcm=new Int16Array(data),buf=ac.createBuffer(1,pcm.length,16000),out=buf.getChannelData(0)
+ let sum=0
+ for(let i=0;i<pcm.length;i++){const x=pcm[i]/32768;sum+=x*x;out[i]=x*g.volume/100}
+ if(sum/pcm.length>.00025)talk.set(key,performance.now()+320)
+ if(ac.state!=='running'){$('listen').hidden=false;return}
+ const time=Math.max(speech.get(key)||0,ac.currentTime+.025)
+ if(time>ac.currentTime+.45)return
+ const n=ac.createBufferSource();n.buffer=buf;n.connect(ac.destination);n.connect(recordBus)
+ if(!pendingAudio.has(key))pendingAudio.set(key,new Set())
+ pendingAudio.get(key).add(n);n.onended=()=>pendingAudio.get(key)?.delete(n)
+ n.start(time);speech.set(key,time+buf.duration)
+}
+$('listen').onclick=()=>{unlock();$('listen').hidden=true}
 function setupGuests(){
- socket.on('hands',people=>{
- if(code)return
- const q=$('camQueue');q.replaceChildren()
- if(!people.length)element(q,'p','Ask viewers to tap Join on camera.')
- for(const person of people)element(q,'button','Invite '+person.name).onclick=()=>socket.emit('inviteCam',person.id)
- })
- socket.on('raised',value=>{raised=value;updateHand()})
- socket.on('guestStatus',next=>{if(active)renderGuest(next)})
- socket.on('guestFrame',async(key,bytes)=>{
- if(decoding||guest?.key!==key||guest.phase!=='live'||guest.mine)return
- decoding=true
- try{
- const bmp=await createImageBitmap(new Blob([bytes],{type:'image/jpeg'}))
- if(guest?.key===key&&active){
- $('guestImage').getContext('2d').drawImage(bmp,0,0,320,240);tile.hidden=false
- clearTimeout(staleTimer);staleTimer=setTimeout(()=>tile.hidden=true,2200)
+ socket.on('raised',x=>{raised=x;guestUI()})
+ socket.on('people',x=>{people=x;roster()})
+ socket.on('staff',x=>{moderator=x;listSeats();note(x?'You are a moderator.':'Moderator role removed.')})
+ socket.on('removed',why=>note('You were removed from this room.'))
+ socket.on('pinned',item=>{$('pinned').hidden=!item;$('pinned').textContent=item?'📌 '+item.name+' · '+item.text:'';if(item&&(!code||moderator))action($('pinned'),'Unpin',()=>socket.emit('pin',null))})
+ socket.on('seats',list=>{
+ for(const old of seats){
+ const next=list.find(g=>g.key===old.key)
+ if(!next||next.muted)silence(old.key)
+ if(!next){pictures.get(old.key)?.bmp.close();pictures.delete(old.key)}
  }
- bmp.close()
- }catch{}finally{decoding=false}
+ guestTotal+=list.filter(g=>g.phase==='live'&&!seats.some(x=>x.key===g.key&&x.phase==='live')).length
+ seats=list
+ const next=list.find(g=>g.id===socket.id)
+ if(mine&&mine.key!==next?.key)release()
+ mine=next;guestUI();listSeats()
+ if(mine?.phase==='live'&&mine.mode!=='mic'&&!camTimer&&media)sendCamera()
  })
+ socket.on('guestSound',hear)
+ socket.on('guestFrame',async(key,data)=>{
+ if(code||!active)return
+ try{
+ const bmp=await createImageBitmap(new Blob([data],{type:'image/jpeg'}))
+ if(!active||!seats.some(g=>g.key===key)){bmp.close();return}
+ pictures.get(key)?.bmp.close();pictures.set(key,{bmp,time:performance.now()})
+ }catch{}
+ })
+ socket.on('recording',on=>$('recFlag').hidden=!on)
+ socket.on('fx',sound)
 }
-document.addEventListener('visibilitychange',()=>{if(document.hidden&&guest?.mine)exitGuest()})
+document.addEventListener('visibilitychange',()=>{if(document.hidden&&mine)leaveSeat()})
+setInterval(()=>{
+ for(const row of $('seats').children)row.classList.toggle('talking',row.dataset.key===mine?.key?!muted&&$('gLevel').value>.08:talk.get(row.dataset.key)>performance.now())
+},140)
+const presets=[
+ ['Classic','ff375a','ff375a'],['Neon','00ffba','cf25ff'],['RGB','ff0000','00fff0'],['Fire','ff1900','ffd400'],['Ice','a3faff','2670ff'],['Lightning','fff976','9c4fff'],['Galaxy','6419bd','ff59db'],['Rainbow','ff0088','88ff00'],['Glitch','23fffd','ff145c'],['Gold','996100','fff28c'],['Diamond','41bdf9','ffffff'],['Emerald','048755','6cffbf'],['Lava','621000','ff5b00'],['Ocean','0447c2','0afceb'],['Clouds','90cafa','ffffff'],['Pixel','74d430','19530f'],['Cyberpunk','ffea00','fa00fb'],['Holographic','8afdd6','fbc1ff'],['Black Hole','13072d','9066ff'],['Plasma','ff00c9','861aff'],['Crystal','baa2ff','66f9ff'],['Royal Crown','ffc62d','9232de'],['Infinity ♾️','00ccff','b94aff'],['Liquid Glass','b3eaff','ffffff'],['M2017M','ff1429','ffda19']
+]
+for(const [name] of presets)$('styleName').add(new Option(name,name))
+$('styleName').value='M2017M'
+$('rgb').onclick=()=>{$('styleName').value=$('styleName').value==='RGB'?'Classic':'RGB';$('rgb').setAttribute('aria-pressed',String($('styleName').value==='RGB'))}
+const W=()=>mix.width,H=()=>mix.height
+function orient(vertical){
+ mix.width=vertical?720:1280;mix.height=vertical?1280:720
+ $('stage').classList.toggle('vertical',vertical)
+ $('format').disabled=true
+ box.x=W()-box.w-24;box.y=H()-box.w*.75-24
+ goalBox.x=W()-250;countBox.y=H()-90
+}
+function shape(w,h,kind){
+ const p=new Path2D(),r=Math.min(w,h)/2
+ if(kind==='Circle')p.arc(0,0,r,0,Math.PI*2)
+ else if(kind==='Star'||kind==='Hexagon'){
+ const n=kind==='Star'?10:6
+ for(let i=0;i<n;i++){
+ const a=i*2*Math.PI/n-Math.PI/2,k=kind==='Star'&&i%2?.64:1
+ p.lineTo(Math.cos(a)*r*k,Math.sin(a)*r*k)
+ }p.closePath()
+ }else if(kind==='Square')p.rect(-r,-r,2*r,2*r)
+ else p.roundRect(-w/2,-h/2,w,h,kind==='Rounded'?r*.28:0)
+ return p
+}
+function outline(p,w,h,talking){
+ const index=$('styleName').selectedIndex,[name,c1,c2]=presets[index]
+ const d=+$('weight').value,phase=performance.now()*.00025*+$('speed').value
+ if(!d)return
+ ctx.save()
+ const angle=phase+index
+ const x=Math.cos(angle)*w*.48,y=Math.sin(angle)*h*.48
+ const grad=ctx.createLinearGradient(-x,-y,x,y)
+ const custom=$('custom').checked
+ for(let i=0;i<=8;i++){
+ const c=custom?(i%2?$('colorB').value:$('colorA').value):[2,7].includes(index)?'hsl('+(360*i/8+phase*90)+' 100% 58%)':'#'+(i%2?c2:c1)
+ if(i===0||i===8||!custom)grad.addColorStop(i/8,custom&&i===8?$('colorB').value:c)
+ }
+ ctx.strokeStyle=grad;ctx.lineWidth=d+($('reactive').checked&&talking?6+3*Math.sin(phase*10):0)
+ ctx.shadowColor=talking?'#33ffaf':'#'+c2;ctx.shadowBlur=index?d*1.8:0
+ ctx.lineJoin='round'
+ if([4,5,8,10,15,16,20,22].includes(index)){
+ ctx.setLineDash([[5,4],[34,6,3,5],[30,14,6,18],[10,5],[16,8],[42,10],[4,9],[70,16]][[4,5,8,10,15,16,20,22].indexOf(index)])
+ ctx.lineDashOffset=-phase*60
+ }
+ ctx.stroke(p)
+ if([9,11,17,18,23].includes(index)){ctx.lineWidth=2;ctx.strokeStyle='#ffffffcc';ctx.stroke(p)}
+ if(index===21){ctx.font='32px system-ui';ctx.fillText('👑',-18,-h/2+24)}
+ ctx.restore()
+}
+let background,selection='host',items=[],moves=new Map(),strokes=[],pointer,activeSpeaker='host',lastSpeaker=0,particles=[]
+const countBox={x:24,y:630,w:265,h:58},goalBox={x:1030,y:24,w:225,h:54}
+function backdrop(){
+ ctx.fillStyle='#090914';ctx.fillRect(0,0,W(),H())
+ if(!background)return
+ const k=Math.max(W()/background.width,H()/background.height)*$('bgZoom').value/100
+ ctx.drawImage(background,(W()-background.width*k)*$('bgX').value/100,(H()-background.height*k)*$('bgY').value/100,background.width*k,background.height*k)
+}
+$('back').onchange=async()=>{
+ try{const img=await createImageBitmap($('back').files[0]);background?.close();background=img}catch{note('Choose a JPG or PNG.')}
+}
+$('removeBg').onclick=()=>{background?.close();background=null;$('back').value=''}
+function rect(key,x,y,w,h,a=0){return {key,x,y,w,h,a}}
+function arrange(keys){
+ const w=W(),h=H(),n=keys.length,mode=$('layout').selectedIndex
+ const full=k=>rect(k,0,0,w,h)
+ if(mode===5)return keys.map((k,i)=>moves.get(k)||rect(k,25+i*56,35+i*55,w*.42,w*.3))
+ if(n===1)return [full('host')]
+ if(mode===1)return keys.map((k,i)=>w>h?rect(k,i*w/n,0,w/n,h):rect(k,0,i*h/n,w,h/n))
+ if(mode===2)return keys.map((k,i)=>i===4?rect(k,w*.36,h*.36,w*.28,h*.28):rect(k,i%2*w/2,Math.floor(i/2)*h/2,w/2,h/2))
+ let main=mode===3?$('focus').value:mode===4?activeSpeaker:'host'
+ if(!keys.includes(main))main='host'
+ const tw=Math.min(w*.29,(w-40)/(n-1)),th=Math.min(h*.30,tw*.75)
+ return [full(main),...keys.filter(k=>k!==main).map((k,i)=>rect(k,10+i*tw,h-th-16,tw-8,th))]
+}
+function tile(r){
+ const {key,x,y,w,h,a}=r,host=key==='host',g=seats.find(person=>person.key===key)
+ const pic=pictures.get(key),image=host?source:pic&&performance.now()-pic.time<1900?pic.bmp:null
+ const talking=talk.get(key)>performance.now()
+ ctx.save();ctx.translate(x+w/2,y+h/2);ctx.rotate(a*Math.PI/180)
+ const path=shape(w,h,host&&sharing?'Rectangle':$('shape').value)
+ ctx.save();ctx.clip(path)
+ if(image&&(!host||source.readyState>=2)){
+ const iw=host?image.videoWidth:image.width,ih=host?image.videoHeight:image.height
+ const turn=host?rotation:0
+ const k=(host?Math.min:Math.max)((turn%2?h:w)/iw,(turn%2?w:h)/ih)
+ ctx.rotate(turn*Math.PI/2)
+ if(host)drawFeed(image,-iw*k/2,-ih*k/2,iw*k,ih*k,!cam)
+ else ctx.drawImage(image,-iw*k/2,-ih*k/2,iw*k,ih*k)
+ }else{
+ ctx.fillStyle='#211735';ctx.fillRect(-w/2,-h/2,w,h)
+ ctx.fillStyle=talking?'#61ffbf':'#ffbbc3';ctx.textAlign='center';ctx.font='bold '+Math.min(44,w/7)+'px system-ui'
+ ctx.fillText(g?.name||'Audio live',0,0,w*.78)
+ }
+ ctx.restore();outline(path,w,h,talking)
+ const bubble=bubbles.get(host?socket?.id:g?.id)
+ if(g||bubble?.until>performance.now()){
+ ctx.fillStyle='#0d091cde';ctx.fillRect(-w/2,h/2-36,w,36)
+ ctx.fillStyle=talking?'#5affba':'white';ctx.font='bold 19px system-ui'
+ ctx.fillText(bubble?.until>performance.now()?bubble.msg:g?.name||'Host',-w/2+9,h/2-11,w-16)
+ }
+ ctx.restore()
+}
+function chip(b,t){
+ ctx.font='bold 29px system-ui';b.w=Math.min(W()-24,ctx.measureText(t).width+36)
+ b.x=clamp(b.x,0,W()-b.w);b.y=clamp(b.y,0,H()-b.h)
+ ctx.fillStyle='#111122da';ctx.fillRect(b.x,b.y,b.w,b.h);ctx.fillStyle='white';ctx.fillText(t,b.x+16,b.y+37,b.w-30)
+}
+function paint(){
+ if(scene!=='liveView')return card()
+ backdrop()
+ const now=performance.now()
+ if(audio&&outputTrack?.enabled&&$('level').value>.08)talk.set('host',now+310)
+ const keys=['host',...liveGuests().map(g=>g.key)]
+ if(now-lastSpeaker>900){
+ const speaker=keys.find(k=>talk.get(k)>now)
+ if(speaker&&speaker!==activeSpeaker){activeSpeaker=speaker;lastSpeaker=now}
+ }
+ items=arrange(keys);items.forEach(tile)
+ if(cam?.readyState>=2){
+ const {x,y,w}=box
+ ctx.save();ctx.translate(x+w/2,y+w*.375)
+ const p=shape(w,w*.75,$('shape').value);ctx.save();ctx.clip(p);drawFeed(cam,-w/2,-w*.375,w,w*.75,true);ctx.restore();outline(p,w,w*.75,talk.get('host')>now);ctx.restore()
+ }
+ ctx.save();ctx.lineCap=ctx.lineJoin='round';ctx.lineWidth=7
+ for(const line of strokes){ctx.strokeStyle=line.color;ctx.stroke(line.path)}
+ ctx.restore()
+ const hud=$('game').value
+ if($('counter').checked||hud!=='No HUD')chip(countBox,hud==='Speedrun'?'TIME '+(active?((Date.now()-started)/1000).toFixed(1):'0.0'):(hud==='No HUD'?$('label').value:hud)+'  '+$('number').textContent)
+ if($('showGoal').checked)chip(goalBox,'Viewers  '+watchers+' / '+(+$('goal').value||4))
+ drawLabel()
+ for(const p of particles){p.y+=p.v;p.x+=p.dx;ctx.fillStyle=p.c;ctx.fillRect(p.x,p.y,11,17)}
+ particles=particles.filter(p=>p.y<H())
+}
+function celebrate(){
+ particles=Array.from({length:90},()=>({x:Math.random()*W(),y:-Math.random()*210,v:5+Math.random()*14,dx:Math.random()*5-2.5,c:'hsl('+Math.random()*360+' 90% 60%)'}))
+}
+function free(){
+ if($('layout').selectedIndex!==5){
+ moves=new Map(items.map(r=>[r.key,{...r}]));$('layout').selectedIndex=5
+ }
+}
+$('free').onclick=()=>{free();note('Drag a camera on the preview. Select its name for size and rotation.')}
+$('layout').onchange=()=>{if($('layout').selectedIndex===5)moves=new Map(items.map(r=>[r.key,{...r}]))}
+function setSliders(){
+ selection=$('focus').value||'host'
+ const r=items.find(t=>t.key===selection)
+ if(r){$('scale').value=r.w/W()*100;$('angle').value=r.a}
+}
+$('focus').onchange=setSliders
+for(const id of ['scale','angle'])$(id).oninput=()=>{
+ free();const r=items.find(t=>t.key===selection)
+ if(!r)return
+ const w=W()*$('scale').value/100,h=Math.min(H(),r.h*w/r.w)
+ moves.set(selection,rect(selection,clamp(r.x,0,W()-w),clamp(r.y,0,H()-h),w,h,+$('angle').value))
+}
+$('pen').onclick=()=>$('pen').setAttribute('aria-pressed',String($('pen').getAttribute('aria-pressed')!=='true'))
+$('undo').onclick=()=>strokes.pop()
+$('erase').onclick=()=>strokes=[]
+const originalDown=mix.onpointerdown,originalMove=mix.onpointermove,originalUp=mix.onpointerup
+function inside(r,x,y){return x>=r.x&&y>=r.y&&x<=r.x+r.w&&y<=r.y+r.h}
+mix.onpointerdown=e=>{
+ if(code||scene!=='liveView')return
+ const [x,y]=pos(e)
+ if($('pen').getAttribute('aria-pressed')==='true'){
+ const path=new Path2D();path.moveTo(x,y);strokes.push({path,color:$('paintColor').value});if(strokes.length>120)strokes.shift()
+ pointer={path,id:e.pointerId}
+ }else{
+ if(caption&&inside(labelBox,x,y))return originalDown(e)
+ let r=$('showGoal').checked&&inside(goalBox,x,y)?goalBox:($('counter').checked||$('game').selectedIndex)&&inside(countBox,x,y)?countBox:null
+ if(!r&&cam&&inside({...box,h:box.w*.75},x,y))return originalDown(e)
+ if(!r&&$('layout').selectedIndex===5){
+ r=items.slice().reverse().find(z=>inside(z,x,y))
+ if(r){moves.set(r.key,r);$('focus').value=r.key;setSliders()}
+ }
+ if(!r)return originalDown(e)
+ pointer={r,id:e.pointerId,dx:x-r.x,dy:y-r.y}
+ }
+ mix.setPointerCapture(e.pointerId)
+}
+mix.onpointermove=e=>{
+ if(pointer?.id!==e.pointerId)return originalMove(e)
+ const [x,y]=pos(e),{path,r,dx,dy}=pointer
+ if(path)path.lineTo(x,y)
+ else {r.x=clamp(x-dx,0,W()-r.w);r.y=clamp(y-dy,0,H()-r.h)}
+}
+mix.onpointerup=mix.onpointercancel=()=>{pointer=null;originalUp()}
+$('theme').onclick=()=>{$('theme').textContent=document.body.classList.toggle('light')?'Dark':'Light'}
+function sound(name){
+ unlock()
+ const ac=studioAudio,t=ac.currentTime,osc=ac.createOscillator(),amp=ac.createGain()
+ const [start,finish,duration,type]=({Pop:[180,680,.11,'sine'],Boom:[130,31,.6,'triangle'],Zap:[1300,90,.32,'sawtooth'],Ping:[1050,1010,.45,'sine']})[name]
+ osc.type=type;osc.frequency.setValueAtTime(start,t);osc.frequency.exponentialRampToValueAtTime(finish,t+duration)
+ amp.gain.setValueAtTime(.1,t);amp.gain.exponentialRampToValueAtTime(.0001,t+duration)
+ osc.connect(amp);amp.connect(ac.destination);amp.connect(recordBus);osc.start();osc.stop(t+duration)
+}
+for(const s of ['Pop','Boom','Zap','Ping'])action($('board'),s,()=>{
+ if(scene!=='liveView')return
+ sound(s);if(active)socket.emit('fx',s)
+})
+let recordingInput,recorded=0
+$('record').onclick=()=>{
+ if(recorder?.state==='recording'){recorder.stop();return}
+ if(!window.MediaRecorder)return note('Recording unavailable here.')
+ if(!confirm('Save this broadcast locally? Tell guests first and record only with their permission.'))return
+ unlock()
+ try{
+ if(outputTrack&&!recordingInput){
+ recordingInput=studioAudio.createMediaStreamSource(new MediaStream([outputTrack]));recordingInput.connect(recordBus)
+ }
+ const tracks=[...stream.getVideoTracks(),...recordBus.stream.getAudioTracks()]
+ const rec=new MediaRecorder(new MediaStream(tracks),{videoBitsPerSecond:2400000})
+ recorder=rec;const chunks=[]
+ rec.ondataavailable=e=>{if(e.data.size)chunks.push(e.data)}
+ rec.onstop=()=>{
+ if(active)socket.emit('recording',false)
+ $('record').textContent='Record';$('record').classList.remove('red')
+ if(!chunks.length)return note('Recording empty. Please check available storage.')
+ const a=element($('downloads'),'a','Save stream recording '+(++recorded))
+ a.href=URL.createObjectURL(new Blob(chunks,{type:rec.mimeType}))
+ a.download='MtwoLive-'+Date.now()+(rec.mimeType.includes('mp4')?'.mp4':'.webm')
+ note('Tap Save stream recording before leaving this page.')
+ }
+ rec.start(1000);socket.emit('recording',true);$('record').textContent='■ Stop recording';$('record').classList.add('red')
+ }catch{note('Your browser could not start recording.')}
+}
+function finish(){
+ if(!active||code){closeAll();location.href='/';return}
+ const seconds=Math.round((Date.now()-started)/1000)
+ $('report').textContent=Math.floor(seconds/60)+'m '+seconds%60+'s · Peak '+peakCount+' viewers · '+guestTotal+' guest appearances · '+hearts+' hearts · '+chats+' chat messages'
+ closeAll();$('summary').hidden=false;$('room').hidden=true;scrollTo(0,0)
+}
+let countdown
+$('stop').onclick=finish
+$('go').onclick=()=>{
+ if(countdown){clearInterval(countdown);countdown=null;$('go').textContent='Go live';return}
+ let left=+$('delay').value
+ if(!left)return connect()
+ unlock();$('go').textContent='Cancel · '+left
+ countdown=setInterval(()=>{
+ if(--left>0){$('go').textContent='Cancel · '+left;return}
+ clearInterval(countdown);countdown=null;$('go').textContent='Go live';connect()
+ },1000)
+}
