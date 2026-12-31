@@ -42,25 +42,52 @@ button,.upload,select{touch-action:manipulation;min-height:44px}footer{z-index:5
 #guestPanel p{font-size:14px;margin:9px 0}
 #guestPanel button,#guestPanel select{margin:4px 0;max-width:100%;overflow-wrap:anywhere}
 #stageStop{position:absolute;bottom:8px;left:8px;z-index:5}
+details.desk,#pinned,.person{margin:12px 0;border-radius:14px;background:#282732;padding:12px}
+.desk summary{font-weight:700;color:#ffaab7}.desk label{display:inline-flex;align-items:center;gap:5px;max-width:100%;padding:4px}
+input[type=color]{flex:none;width:52px;height:42px;padding:4px}input[type=range]{min-width:65px;max-width:145px;accent-color:#ff4861}#goal{width:65px}
+.person button{font-size:14px;min-height:40px;padding:9px;margin:3px}.person{overflow-wrap:anywhere}
+#pinned{border-left:4px solid #ff4561;overflow-wrap:anywhere}#downloads a{display:block;padding:18px;color:#fe536c}
+#stage.vertical{aspect-ratio:9/16;max-height:72dvh;width:min(100%,40.5dvh);margin:auto}
+#stage.vertical.wide,#stage.vertical:fullscreen{width:100%;max-height:none}
+#stage.vertical.wide canvas,#stage.vertical:fullscreen canvas{width:auto;height:min(100dvh,177.77vw);aspect-ratio:9/16}
+.light{background:#f6f5fa;color:#161421}.light section,.light aside,.light article,.light details.desk,.light .person,.light #guestPanel,.light #pinned,.light #pollbox,.light #ask,.light #voice{background:white;color:#181522;box-shadow:0 1px 9px #1b17221a}
+.light p,.light #log,.light summary{color:#594e61}.light #hero,.light figure{color:white}.light #notice{color:#ffd5dc}
+.person.talking{box-shadow:inset 0 0 0 2px #42d7a4}select{max-width:100%}#tools{display:flex;flex-direction:column}#tools>nav{order:-4}#tools>#stats{order:-5}#tools>#stats+.row{order:-3}
+#stage{isolation:isolate}#downloads{overflow-wrap:anywhere}button{touch-action:manipulation}
 </style>
-<header><strong><em>◉</em> Mtwo<em>Live</em></strong><nav><span hidden class="red" id="badge">LIVE</span><div id="account"></div><button id="login">Sign in</button></nav></header><p id="notice" role="status"></p>
+<header><strong><em>◉</em> Mtwo<em>Live</em></strong><nav><span hidden class="red" id="badge">LIVE</span><button id="theme">Light</button><div id="account"></div><button id="login">Sign in</button></nav></header><p id="notice" role="status"></p>
 <div id="home">
-<section id="hero"><b>● &nbsp; CREATOR STUDIO</b><h1>Your screen.<br>Your show.</h1><button id="create">＋ Open studio</button></section>
+<section id="hero"><b>● &nbsp; CREATOR STUDIO · 2.5</b><h1>Your screen.<br>Your show.</h1><button id="create">＋ Open studio</button></section>
 <h2 id="feed">Live now</h2>
 <div class="row"><input id="search" placeholder="Search by creator or stream" aria-label="Search"><select id="filter" aria-label="Category"><option>All</option><option>Gaming</option><option>Chat</option><option>Creative</option><option>Following</option></select></div>
 <div id="cards"></div>
 <form id="join"><input id="url" required placeholder="Paste a private invite"><button>Join</button></form>
 </div>
-<div id="room" hidden><h1 id="heading">Creator studio</h1>
-<main><section><figure id="stage"><b>M<em>2</em></b><video id="video" hidden playsinline autoplay></video><canvas hidden id="mix" width="1280" height="720"></canvas><small id="state">OFFLINE</small><div id="guestTile" hidden><canvas id="guestImage" width="320" height="240"></canvas><span id="guestName"></span></div><button id="stageStop" hidden class="red">Stop my camera</button><div id="cover" hidden></div><button aria-label="Fullscreen" id="full">⛶</button></figure><button hidden id="playSound">Play with sound</button>
+<section hidden id="summary"><h1>Stream summary</h1><p id="report"></p><button onclick="location.href='/'">Home</button></section><div id="downloads"></div><div id="room" hidden><h1 id="heading">Creator studio</h1>
+<main><section><figure id="stage"><b>M<em>2</em></b><video id="video" hidden playsinline autoplay></video><canvas hidden id="mix" width="1280" height="720"></canvas><small id="state">OFFLINE</small><button id="stageStop" hidden class="red">Leave guest spot</button><div id="cover" hidden></div><button aria-label="Fullscreen" id="full">⛶</button></figure><button hidden id="playSound">Play with sound</button>
 <div id="studio"><div id="settings">
 <input id="title" maxlength="60" placeholder="Stream title">
 <div class="row"><select id="category" aria-label="Category"><option>Gaming</option><option>Chat</option><option>Creative</option></select><select id="visibility" aria-label="Visibility"><option value="private">Invite only</option><option value="public">Public</option></select>
 <label class="upload">＋ Thumbnail<input type="file" id="file" accept="image/*" hidden></label><img id="thumb" hidden alt="Thumbnail"></div>
 <p id="hint">Share invite links only with people you trust.</p>
 <details><summary>Connection options</summary><label><input type="checkbox" id="relay"> Use server relay</label><p>Try this if viewers get no picture or sound. Sends video and audio through Render at reduced quality and uses server bandwidth.</p></details>
-<div class="row" id="sources"><button id="allMedia" class="red">Screen + cam + mic</button><button id="both">Camera + mic</button><button id="preview">Camera only</button><button id="only">Mic only</button><button id="screen">Share screen</button></div></div>
-<div id="tools" hidden><b id="stats"></b>
+<div class="row"><select id="format"><option>Landscape</option><option>Portrait</option></select></div><div class="row" id="sources"><button id="allMedia" class="red">Screen + cam + mic</button><button id="both">Camera + mic</button><button id="preview">Camera only</button><button id="only">Mic only</button><button id="screen">Share screen</button></div></div>
+<div id="tools" hidden><details open class="desk"><summary>Director mode</summary>
+<div class="row"><select id="layout" aria-label="Layout"><option>Picture in picture</option><option>Side by side</option><option>2 × 2 grid</option><option>Spotlight</option><option>Auto speaker</option><option>Free layout</option></select><select id="focus" aria-label="Camera"><option value="host">Host</option></select><button id="free">Move cameras</button></div>
+<div class="row"><label>Size <input id="scale" type="range" min="12" max="100" value="35"></label><label>Angle <input id="angle" type="range" min="-180" max="180" value="0"></label></div>
+<div class="row"><button id="pen" aria-pressed="false">Draw</button><input type="color" id="paintColor" value="#ffca19" aria-label="Brush color"><button id="undo">Undo</button><button id="erase">Clear ink</button><select id="game" aria-label="Gaming overlay"><option>No HUD</option><option>Attempts</option><option>Wins</option><option>Speedrun</option></select></div>
+<p>Drag cameras in Free layout. Drag the counter, goal and text on the preview. A fifth camera appears as an inset in grid view.</p></details>
+<details class="desk"><summary>Camera styles · 25 borders</summary>
+<div class="row"><select id="styleName" aria-label="Border"></select><select id="shape" aria-label="Camera shape"><option>Rectangle</option><option>Circle</option><option>Square</option><option>Rounded</option><option>Hexagon</option><option>Star</option></select></div>
+<label>Thickness <input id="weight" type="range" min="0" max="24" value="6"></label><label>Speed <input id="speed" type="range" min="0" max="10" value="4"></label>
+<div class="row"><input type="color" id="colorA" value="#ff203b" aria-label="First color"><input type="color" id="colorB" value="#ffdf24" aria-label="Second color"><label><input id="custom" type="checkbox"> Custom gradient</label><label><input id="reactive" type="checkbox" checked> Voice pulse</label></div></details>
+<details class="desk"><summary>Scenes, goals & soundboard</summary>
+<div class="row"><label class="upload">Background <input type="file" id="back" accept="image/*" hidden></label><button id="removeBg">Clear</button></div>
+<label>Background zoom <input id="bgZoom" type="range" min="100" max="300" value="100"></label><label>Left / right <input type="range" id="bgX"></label><label>Up / down <input type="range" id="bgY"></label>
+<div class="row"><label>Viewer goal <input type="number" id="goal" min="1" max="5" value="4"></label><label><input type="checkbox" id="showGoal" checked> On screen</label></div>
+<div class="row" id="board"></div><p>Sound effects play for the room and on recordings.</p></details>
+<div class="row"><select aria-label="Countdown" id="delay"><option value="0">No countdown</option><option value="3">3 seconds</option><option value="5">5 seconds</option><option value="10">10 seconds</option></select><button id="record" hidden>Record</button></div>
+<b id="stats"></b>
 <div class="row"><button id="liveView" class="red">Resume</button><button id="soon">Starting Soon</button><button id="brb">Be Right Back</button><button id="afk">AFK</button></div><div id="visual">
 <div class="row"><select id="camera" aria-label="Camera"><option value="user">Front camera</option><option value="environment">Back camera</option></select><button id="flip">Flip camera</button><button id="rotate">Rotate 90°</button><select id="look" aria-label="Filter"><option>Original</option><option>Laser</option><option>Neon</option><option>Mono</option><option>Sunset</option><option>Ice</option><option>Negative</option><option>Retro</option><option>Pixel</option></select><button id="rgb" aria-pressed="false">RGB border</button></div><span id="tracker"></span>
 <details><summary>＋ Text overlay</summary>
@@ -80,18 +107,17 @@ button,.upload,select{touch-action:manipulation;min-height:44px}footer{z-index:5
 <nav><button id="mic">Enable mic</button><button id="go" class="red" disabled>Go live</button></nav></div></div>
 <nav class="row"><button id="watch" class="red" hidden>Watch stream</button><button hidden id="share">Invite viewers</button><button id="copy" hidden>Copy invite</button><button id="stop" hidden>Leave</button></nav>
 <input id="invite" readonly hidden aria-label="Invite link"></section>
-<aside><div id="social" hidden><div id="guestPanel"><b>Guest camera</b>
-<div id="camQueue" hidden><p>Ask viewers to tap Join on camera.</p></div>
-<div id="manageCam" hidden><p id="hostGuest"></p><button id="airCam" class="red">Add to stream</button>
-<select id="cornerCam" aria-label="Guest position"><option value="tl">Top left</option><option value="tr">Top right</option><option value="bl">Bottom left</option><option value="br">Bottom right</option></select>
-<button id="removeCam">Remove guest</button></div>
-<p id="guestNote"></p><button id="hand" hidden>Join on camera</button>
-<div id="guestConsent" hidden><p id="audience"></p><p>Camera only. If you agree, the host can show your video to everyone in this room through Render. Others could record it. Keep personal details out of view.</p>
+<aside><div id="recFlag" hidden class="red" style="padding:9px;border-radius:12px">● Recording in progress</div><button id="listen" hidden>Enable guest sound</button><div id="social" hidden><div id="guestPanel"><b>Guest studio</b><p id="guestNote"></p>
+<button id="hand" hidden>Request to join</button>
+<div id="guestConsent" hidden><p id="audience"></p><p>Your chosen mic and/or camera will be shared through Render with the room when the host adds you. The host can record and save the stream. Use headphones and keep private details out of view.</p>
+<select id="guestMode"><option value="mic">Mic only</option><option value="cam">Camera only</option><option value="both">Camera + mic</option></select>
 <video id="localVideo" muted autoplay playsinline hidden></video>
-<button id="camPreview">Preview privately</button><button id="acceptCam" class="red" hidden>Allow my camera on stream</button>
-<button id="camStop">Decline / cancel</button></div></div><button id="heart" class="red">♥ Send heart</button><button id="newPoll">＋ Live poll</button>
+<div id="myAudio" hidden><label>Voice <select id="gVoice"><option>Natural</option><option>Robot</option><option>Echo</option><option>High</option><option>Low</option></select></label><meter id="gLevel" min="0" max="1"></meter><button id="gMute">Mute my mic</button></div>
+<button id="camPreview">Private preview</button><button id="acceptCam" class="red" hidden>Allow on stream</button><button id="camStop">Decline</button></div>
+<div id="seats"></div><div id="people"></div></div><div id="pinned" hidden></div>
+<button id="heart" class="red">♥ Send heart</button><button id="newPoll">＋ Live poll</button>
 <div id="ask" hidden><input id="question" maxlength="100" placeholder="Ask your viewers"><input id="choiceA" maxlength="48" placeholder="Option A"><input id="choiceB" maxlength="48" placeholder="Option B"><button id="publishPoll">Start poll</button></div>
 <div id="pollbox" hidden></div></div><h3>Live chat <em id="count"></em></h3><div id="log" aria-live="polite"><p>Guests can watch. Sign in to chat.</p></div><form id="chat"><input id="message" maxlength="200" disabled placeholder="Say something…"><button disabled id="send" class="red">Send</button></form></aside></main></div>
 
 <footer id="tabs"><button id="front">Home</button><button id="explore">Explore</button><button id="start" class="red">＋ Go live</button><button id="alerts">Alerts</button><button id="profile">Profile</button></footer>
-<script async src="/socket.io/socket.io.js"></script><script type="module" src="/app.js?v=2.4.0"></script></html>
+<script async src="/socket.io/socket.io.js"></script><script type="module" src="/app.js?v=2.5.0"></script></html>
